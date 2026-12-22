@@ -238,6 +238,12 @@ def _num(v):
         return None
 
 
+def _text(v) -> str:
+    """Célula de texto do XLSX ('' para None/NaN)."""
+    s = "" if v is None or (isinstance(v, float) and pd.isna(v)) else str(v).strip()
+    return "" if s.lower() == "nan" else s
+
+
 def _fmt_status_counts(d) -> str:
     return ", ".join(f"{k} {v}" for k, v in sorted((d or {}).items(), key=lambda kv: (-kv[1], kv[0]))) or "—"
 
@@ -368,6 +374,10 @@ def classify_decision(row, cfg: DecisionConfig, check_liquidity: bool = True):
                 "Variante Baixa Confiança — preço de referência casou numa variante "
                 "reverse/holo possivelmente inflada (não-holo); valide a variante via "
                 "Link TCG antes de comprar")
+    alerta = _text(row.get("alerta_vendedor"))
+    if alerta:
+        return "REVISAR", (f"a descrição do vendedor contradiz a oferta ({alerta}): pode ser outra variante, condição ou "
+                           f"idioma; margem {nm:.0%} só vale se a carta for a da referência")
     # Dono: sem referencia COMPATIVEL (edicao+variante exatas) nao se recomenda compra.
     # Coluna ausente (XLSX de scanner antigo) = scanner nao certificou → nao confirmada.
     inf = row.get("ref_inferido")
@@ -481,6 +491,7 @@ COLUMN_ALIASES = {
     "ref_data_label": ["ref_data_label","Rótulo Data Ref.","Rotulo Data Ref."],
     "ref_swap": ["ref_swap","Troca de Referência","Troca de Referencia"],
     "ref_inferido": ["ref_inferido","Acabamento Inferido (motivo)"],   # B1f: fonte principal velha trocada pelo tcgcsv
+    "alerta_vendedor": ["alerta_vendedor","Alerta Descrição","Alerta Descricao"],
     "variant_low_confidence": ["variant_low_confidence","Variante Baixa Confiança","Variante Baixa Confianca","low_confidence_variant"],
 }
 
@@ -1188,6 +1199,7 @@ def _set_outcome_parts(scan_stats: dict | None) -> list[tuple[str, str]]:
         if v in ("", "(nenhum)"):
             return []
         return [tuple(p.split(": ", 1)) if ": " in p else (p, "") for p in v.split("; ")]
+    zo = items("sets_zero_ofertas")
     op, nc, sk = items("sets_operational_failure"), items("sets_no_coverage"), items("sets_skip_list")
     if op is None and nc is None:
         return [("info", "⚠ desfecho por set indisponível (XLSX do scanner sem aba Stats/desfechos): "
@@ -1197,6 +1209,9 @@ def _set_outcome_parts(scan_stats: dict | None) -> list[tuple[str, str]]:
         out.append(("op", f"⚠ {len(op)} set(s) NÃO avaliados por falha operacional: "
                     + ", ".join(f"{s} ({r})" if r else s for s, r in op)
                     + " — tentar de novo; a ausência de deals nesses sets não significa nada."))
+    if zo:
+        out.append(("info", f"⚠ {len(zo)} set(s) em que a CardTrader devolveu 0 ofertas no idioma pedido: "
+                    + ", ".join(s for s, _ in zo) + " — não é o mesmo que '0 deals'; confira no site antes de concluir."))
     if nc:
         out.append(("info", f"{len(nc)} set(s) sem cobertura: " + ", ".join(f"{s} ({r})" if r else s for s, r in nc) + "."))
     if sk:
@@ -1916,6 +1931,9 @@ def build_delivery_markdown(
         _in = str(row.get("ref_inferido") or "").strip()
         if _in and _in.lower() != "nan":
             flag = (flag + " · acabamento inferido da referência").strip(" ·")
+        _al = _text(row.get("alerta_vendedor"))
+        if _al and "descrição do vendedor" not in flag:
+            flag = (flag + f" · descrição do vendedor: {_al}").strip(" ·")
         _sw = str(row.get("ref_swap") or "").strip()
         if _sw and _sw.lower() != "nan":
             flag = (flag + " · " + _sw).strip(" ·")

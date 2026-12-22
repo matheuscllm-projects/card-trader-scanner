@@ -57,7 +57,7 @@ def _fake_products(numbers):
         "results": [
             {
                 "productId": pid,
-                "name": f"Card {pid}",
+                "name": "",  # sem nome fictício: a guarda nome×referência compara nomes reais
                 "extendedData": [{"name": "Number", "value": num}],
             }
             for pid, num in numbers.items()

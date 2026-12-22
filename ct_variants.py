@@ -8,8 +8,10 @@ INCOMPATIVEL (nunca um palpite) e o chamador nao recomenda compra.
 """
 from __future__ import annotations
 
+import difflib
 import math
 import re
+import unicodedata
 from typing import NamedTuple, Optional
 
 PRICE_LOGIC_VERSION = "4"
@@ -507,3 +509,56 @@ def resolve_candidates(cands: list, card_name, collector_number):
             return pool[0], ""
     names = "; ".join(f"{c.get('name')} [{c.get('number')}]" for c in cands[:4])
     return None, f"referência ambígua: {n} produtos com a mesma chave ({names}{'…' if n > 4 else ''})"
+
+
+# ─── Revisão 2026-12-22: nome da oferta × nome do produto de referência ──────
+# O índice tcgcsv casa set+número; número repetido entre cartas diferentes já precificou carta errada
+# (Palossand ex 057 × Pikachu ex 057/191; Exeggutor 012 × Hypno H12). Tipo de carta não identifica a carta.
+_NAME_TYPE_WORDS = frozenset({"ex", "gx", "v", "vmax", "vstar"})
+
+
+def _name_words(name) -> list:
+    t = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    words = _WORDS.findall(t.replace("'", ""))      # "Brock's"/"Misty's" não compartilham um "s" solto
+    return [w for w in words if w not in _NAME_TYPE_WORDS] or words
+
+
+def names_conflict(offer_name, product_name) -> bool:
+    """True só quando os dois nomes são claramente de cartas DIFERENTES: nenhuma palavra em comum, nenhum contido
+    no outro e grafias distantes. Conservador: nome vazio/não latino ou grafia parecida = sem conflito."""
+    a, b = _name_words(offer_name), _name_words(product_name)
+    if not a or not b or set(a) & set(b):
+        return False
+    ja, jb = "".join(a), "".join(b)
+    return not (ja in jb or jb in ja or difflib.SequenceMatcher(None, ja, jb).ratio() >= 0.7)
+
+
+# ─── Revisão 2026-12-22: descrição livre do vendedor que contradiz a oferta ──
+# Caso real (tests/fixtures/ct/blueprint_117903_listings.json): Typhlosion uf 017 anunciada como Holo Rare/NM com a
+# descrição "non holo" contra a referência holofoil de US$ 979,82. Só sinaliza (a linha vai a REVISAR).
+_NEG = r"(?<!no )(?<!not )(?<!non )(?<!non-)(?<!never )(?<!without )(?<!zero )(?<!or )"
+_DESC_ALWAYS = re.compile(
+    _NEG + r"\b(?:(?:lightly|slightly|moderately|heavily|light|heavy)[ -]played|played|damaged?(?![ -]free)|creas(?:e|es|ed)|bent|dent(?:s|ed)?|"
+    r"scratch(?:es|ed)?|whitening|lp|proxy|fake|replica|orica|signed|autograph(?:ed)?|altered|jumbo|oversized?)\b", re.I)
+_DESC_FOREIGN = re.compile(
+    _NEG + r"\b(?:japanese|japan|jpn|korean|chinese|italian|german|french|spanish|portuguese)\b(?! (?:seller|shop|store|vanilla)\b)", re.I)
+_DESC_NONHOLO = re.compile(r"\b(?:non|not|no)[ -]*holo", re.I)
+_DESC_REVERSE = re.compile(_NEG + r"\breverse\b", re.I)
+_DESC_UNLIMITED = re.compile(_NEG + r"\bunlimited\b|\b(?:non|not|no)[ -]*(?:1st|first)\b", re.I)
+
+
+def seller_description_alert(description, finish: str, first_edition: bool, english: bool = True) -> str:
+    """Trechos da descrição do vendedor que contradizem a oferta (NM, inglesa, limpa, acabamento/edição); "" = nada."""
+    d = re.sub(r"\s+", " ", str(description or "")).strip()
+    if not d:
+        return ""
+    hits = [m.group(0) for m in _DESC_ALWAYS.finditer(d)]
+    if english:
+        hits += [m.group(0) for m in _DESC_FOREIGN.finditer(d)]
+    if finish == FIN_HOLO:
+        hits += [m.group(0) for m in _DESC_NONHOLO.finditer(d)]
+    if finish != FIN_REVERSE:
+        hits += [m.group(0) for m in _DESC_REVERSE.finditer(d)]
+    if first_edition:
+        hits += [m.group(0) for m in _DESC_UNLIMITED.finditer(d)]
+    return ", ".join(dict.fromkeys(h.strip().lower() for h in hits))

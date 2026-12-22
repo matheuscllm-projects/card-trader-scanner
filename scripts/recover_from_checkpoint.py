@@ -234,6 +234,7 @@ def _reconstruct_opportunity(d: dict) -> Opportunity:
         ref_data_label=d.get("ref_data_label", "") or "",
         ref_compatible=bool(d.get("ref_compatible", False)),
         validation_reason=d.get("validation_reason", "") or "",
+        seller_alert=d.get("seller_alert", "") or "",
     )
 
 

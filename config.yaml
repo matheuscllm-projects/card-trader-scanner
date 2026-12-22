@@ -2,31 +2,38 @@
 # CardTrader Scanner — Configuração
 # ═══════════════════════════════════════════════════════════════════
 # Este arquivo define QUAIS sets escanear por default.
-# Pode ser sobrescrito por CLI: --sets sv1 sv2 sv3
+# Pode ser sobrescrito por CLI: --sets svi pal obf
 #
 # Como descobrir códigos de set? Na primeira execução o scanner
 # lista TODAS as expansões e seus códigos no log. Use os códigos
 # dos sets que quer escanear periodicamente.
 # ═══════════════════════════════════════════════════════════════════
 
-# Sets Scarlet & Violet (era atual, mais líquida/volume)
-# Remova comentário dos que quer monitorar.
+# Sets Mega Evolution + Scarlet & Violet (= grupo G1 do skill /scan). São códigos do CARDTRADER:
+# os da pokemontcg.io (sv1, sv3pt5, sv8…) não existem lá ou são sets japoneses.
+# Remova da lista os que não quer monitorar.
 sets:
-  - sv1      # Scarlet & Violet Base
-  - sv2      # Paldea Evolved
-  - sv3      # Obsidian Flames
-  - sv3pt5   # 151
-  - sv4      # Paradox Rift
-  - sv4pt5   # Paldean Fates
-  - sv5      # Temporal Forces
-  - sv6      # Twilight Masquerade
-  - sv6pt5   # Shrouded Fable
-  - sv7      # Stellar Crown
-  - sv8      # Surging Sparks
-  - sv8pt5   # Prismatic Evolutions
-  - sv9      # Journey Together
-  - sv10     # Destined Rivals
-  - zsv10pt5 # Black Bolt / White Flare
+  - meg      # Mega Evolution
+  - pfl      # Phantasmal Flames
+  - asc      # Ascended Heroes
+  - por      # Perfect Order
+  - cri      # Chaos Rising
+  - blk      # Black Bolt
+  - wht      # White Flare
+  - dri      # Destined Rivals
+  - pre      # Prismatic Evolutions
+  - jtg      # Journey Together
+  - ssp      # Surging Sparks
+  - scr      # Stellar Crown
+  - sfa      # Shrouded Fable
+  - twm      # Twilight Masquerade
+  - tef      # Temporal Forces
+  - paf      # Paldean Fates
+  - par      # Paradox Rift
+  - mew      # 151
+  - obf      # Obsidian Flames
+  - pal      # Paldea Evolved
+  - svi      # Scarlet & Violet Base
 
 # Filtros de seller (experimentais — comentar para desativar)
 # sellers:

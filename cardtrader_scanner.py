@@ -27,7 +27,7 @@ Modelo operacional (2026-06-06, decisão do operador — SUPERSEDE o × 1.06):
 
 Uso:
     python cardtrader_scanner.py                          # Scan padrão
-    python cardtrader_scanner.py --sets sv1 sv2 sv3       # Sets específicos
+    python cardtrader_scanner.py --sets svi pal obf       # Sets específicos
     python cardtrader_scanner.py --threshold 35           # Margem mín 35%
     python cardtrader_scanner.py --min-price-usd 15       # Preço mín USD
     python cardtrader_scanner.py --dry-run                # Usa só cache
@@ -1042,6 +1042,8 @@ class Listing:
     first_edition_known: bool = False
     # B1o: `pokemon_reverse` AUSENTE no payload = acabamento NÃO declarado (a oferta segue, mas como Inferido/REVISAR)
     reverse_unknown: bool = False
+    signed_or_altered: bool = False   # properties_hash.signed/altered: preço não comparável ao da carta limpa
+    seller_description: str = ""      # texto livre do vendedor (só para o alerta de contradição)
 
     @property
     def uid(self) -> str:
@@ -1149,6 +1151,7 @@ class Opportunity:
     ref_data_at: str = ""
     ref_data_label: str = ""
     ref_inferred: str = ""   # B1g: acabamento INFERIDO da referência (motivo); "" = declarado pela CardTrader
+    seller_alert: str = ""   # trechos da descrição do vendedor que contradizem a oferta ("" = nenhum)
     ref_swap: str = ""   # B1f: referência da fonte principal (velha) trocada pela do tcgcsv (mais nova)
 
 
@@ -1427,8 +1430,12 @@ class CardTraderClient:
                 self._last_call = time.time()
                 if r.status_code == 429:
                     self.rate_limit_hits += 1
-                    retry_after = int(r.headers.get("Retry-After", "5"))
-                    log.warning(f"Rate limit CT, esperando {retry_after}s...")
+                    try:                       # pode vir fracionário ou como data HTTP
+                        retry_after = float(r.headers.get("Retry-After", "5"))
+                    except (TypeError, ValueError):
+                        retry_after = 5.0
+                    retry_after = min(max(retry_after, 1.0), 600.0) if math.isfinite(retry_after) else 5.0
+                    log.warning(f"Rate limit CT, esperando {retry_after:g}s...")
                     if _sleep_capped(retry_after):
                         raise TimeoutError(
                             f"CT _get({path}): deadline excedida em sleep pós-429"
@@ -2443,6 +2450,7 @@ class TcgCsvFallbackProvider(PricingProvider):
         index: dict[str, dict] = {}
         pid_map: dict[str, dict] = {}
         gname_map: dict[str, str] = {}
+        name_map: dict[str, str] = {}      # numerador → nome do produto (guarda nome da oferta × referência)
         rar_all: dict[str, str] = {}
         for (idx, pids, rars, _cd), (gname, _pub) in zip(per_group, group_meta):
             for key, variants in idx.items():
@@ -2451,10 +2459,12 @@ class TcgCsvFallbackProvider(PricingProvider):
                 index[key] = variants
                 pid_map[key] = pids[key]
                 gname_map[key] = gname
+                name_map[key] = all_cands[key][0].get("name") or ""
                 if key in rars:
                     rar_all[key] = rars[key]
         self.__dict__.setdefault("_rarity_map", {})[ct_set_code] = rar_all
         self.__dict__.setdefault("_group_name", {})[ct_set_code] = gname_map
+        self.__dict__.setdefault("_name_map", {})[ct_set_code] = name_map
         dates = sorted(d for d in (ct_variants.valid_published_on(p) for _g, p in group_meta) if d)
         self.__dict__.setdefault("_set_released", {})[ct_set_code] = dates[0] if dates else None
         self._set_index[ct_set_code] = index
@@ -2560,6 +2570,11 @@ class TcgCsvFallbackProvider(PricingProvider):
                 rar_map.pop(k, None)
         return index, pid_map, rar_map, cands
 
+    @staticmethod
+    def _name_conflict_reason(card_name, product_name, number) -> str:
+        return (f"o nº {number} deste set é outra carta na referência ({product_name!r} ≠ oferta {card_name!r}); "
+                f"o preço não é usado")
+
     def _price_ambiguous(self, cands: list, card_name: str, set_code: str, collector_number: str,
                          foil: bool, rarity: Optional[str], first_edition: bool) -> Optional[float]:
         """B1i: mais de um PRODUTO na chave. Casa só se o número completo/nome exato desempata; senão
@@ -2570,6 +2585,9 @@ class TcgCsvFallbackProvider(PricingProvider):
         self.last_ref_data_at = self._dump_at()
         self.last_price_source = "tcgcsv"
         self.last_price_fetched_at = getattr(self, "_fetched_at", {}).get(set_code)
+        if chosen is not None and ct_variants.names_conflict(card_name, chosen.get("name")):
+            self.last_tcg_url = f"https://www.tcgplayer.com/product/{chosen['pid']}"
+            chosen, why = None, self._name_conflict_reason(card_name, chosen.get("name"), collector_number)
         if chosen is None:
             hd = ct_variants.holo_detection(rarity, set_released=rel, set_code=set_code)
             offer = ct_variants.offer_variant(first_edition, bool(foil), hd.is_holo)
@@ -2636,6 +2654,16 @@ class TcgCsvFallbackProvider(PricingProvider):
         self.last_set_release_date = rel
         prod_rarity = (self.__dict__.get("_rarity_map") or {}).get(set_code, {}).get(key)
         gname = (self.__dict__.get("_group_name") or {}).get(set_code, {}).get(key)
+        prod_name = (self.__dict__.get("_name_map") or {}).get(set_code, {}).get(key)
+        if ct_variants.names_conflict(card_name, prod_name):
+            hd = ct_variants.holo_detection(rarity, set_released=rel, set_code=set_code)
+            self._set_ref(ct_variants.Match(None, ct_variants.INCOMPATIVEL,
+                                            self._name_conflict_reason(card_name, prod_name, collector_number), None),
+                          {}, ct_variants.offer_variant(first_edition, foil, hd.is_holo), hd.era_missing, rarity)
+            pid = next(iter((self._pid_index.get(set_code, {}).get(key) or {}).values()), None)
+            self.last_tcg_url = f"https://www.tcgplayer.com/product/{pid}" if pid is not None else None
+            self.last_price_source = "tcgcsv"
+            return None
         om = ct_variants.match_offer(variants, first_edition, foil, rarity, ref_rarity=prod_rarity,
                                      set_released=rel, set_code=set_code, group_name=gname)
         m, hd, offer = om.match, om.hd, om.offer
@@ -3624,6 +3652,8 @@ class Scanner:
             first_edition=to_bool(props.get("first_edition", False)),
             first_edition_known="first_edition" in props,
             reverse_unknown="pokemon_reverse" not in props,
+            signed_or_altered=to_bool(props.get("signed")) or to_bool(props.get("altered")),
+            seller_description=str(raw.get("description") or "")[:300],
             cardtrader_url=f"https://www.cardtrader.com/cards/{raw['blueprint_id']}",
             # 2026-05-16: Schema CT blueprint tem rarity em fixed_properties.pokemon_rarity,
             # NÃO no campo `rarity` raiz (verificado via inspect do bp[0] de sfa).
@@ -3742,6 +3772,8 @@ class Scanner:
         if self.language and l.language != self.language.lower():
             return False
         if self.exclude_graded and l.graded:
+            return False
+        if l.signed_or_altered:      # mesma regra dos scanners op/dbs: assinada/alterada nunca entra
             return False
         # v2.1 — anti-Trainer Gallery: skipa cartas TG## (subset SWSH com
         # pricing corrompido no pokemontcg.io). Ver _TRAINER_GALLERY_RE.
@@ -4203,6 +4235,9 @@ class Scanner:
                               f"ct_listings_timeout_{int(effective_timeout_s or 0)}s")
             return
         self.stats["listings_fetched"] += len(raw_listings)
+        if not raw_listings and blueprints:
+            log.warning(f"  ⚠️  {exp_code}: a CardTrader devolveu 0 ofertas {lang.upper()} para {len(blueprints)} cartas")
+            self.__dict__.setdefault("zero_offer_sets", []).append(exp_code)
         log.info(f"  {len(raw_listings)} listings {lang.upper()} encontrados")
 
         # Dedup por (blueprint + seller + condição): mantém o menor preço.
@@ -4569,6 +4604,9 @@ class Scanner:
         ref_label = "dado de" if ref_data_at else ("buscado em" if fetched else "")
         if not ref_data_at:
             ref_data_at = fetched
+        offer_variant = self._pa(source_provider, "last_offer_variant", tuple, None)
+        finish = (offer_variant[1] if offer_variant else ct_variants.FIN_REVERSE if l.foil else
+                  ct_variants.FIN_HOLO if is_holo_card else ct_variants.FIN_NORMAL)
         opp_obj = Opportunity(
             listing=l,
             tcg_market_usd=tcg_market,
@@ -4590,10 +4628,9 @@ class Scanner:
             price_fetched_at=(lambda v: v if isinstance(v, str) else "")(
                 getattr(source_provider, "last_price_fetched_at", None)),
             edition=self._opp_edition(l, source_provider),
-            finish=self._pa(source_provider, "last_offer_variant", tuple, None)[1]
-            if self._pa(source_provider, "last_offer_variant", tuple, None)
-            else (ct_variants.FIN_REVERSE if l.foil else
-                  ct_variants.FIN_HOLO if is_holo_card else ct_variants.FIN_NORMAL),
+            finish=finish,
+            seller_alert=ct_variants.seller_description_alert(l.seller_description, finish, l.first_edition,
+                                                              english=self.language.lower() == LANGUAGE_FILTER),
             ref_compatible=self._pa(source_provider, "last_ref_exact", bool, False),
             ref_inferred=self._inferred_note(l, source_provider),
             ref_data_at=ref_data_at, ref_data_label=ref_label,
@@ -4822,7 +4859,7 @@ class Scanner:
         self.interrupted = False             # Lote 3c: Ctrl-C no meio do run
         self.stats["filtros_aplicados"] = (
             f"NM exato (Near Mint); idioma {str(getattr(self, 'language', 'en')).upper()}; "
-            f"{'não graduada' if self.exclude_graded else 'graduadas INCLUÍDAS'}; sem Trainer/Galarian Gallery (TG/GG); "
+            f"{'não graduada' if self.exclude_graded else 'graduadas INCLUÍDAS'}; sem assinada/alterada; sem Trainer/Galarian Gallery (TG/GG); "
             f"piso de preço US$ {self.min_price_usd:g}; deduplicação por oferta (mesmo produto+vendedor)")
         self.noref_rows: list[dict] = []     # B1: ofertas sem referência compatível
         skipped_info: list[str] = []         # B1q: sets pulados pela skip-list (decisão registrada, visível na entrega)
@@ -4944,6 +4981,10 @@ class Scanner:
                             per_set_stats={}, elapsed_s=0.0,
                             status="operational_failure", reason="interrupted_not_started")
                 break
+        for code in self.__dict__.get("missing_sets") or []:
+            self.set_outcomes.append({"set": code, "name": "", "status": "operational_failure",
+                                      "reason": "codigo_inexistente_na_cardtrader", "unpriced": 0, "total": 0, "note": None})
+            self.stats["expansions_operational_failure"] = self.stats.get("expansions_operational_failure", 0) + 1
         # Lote 3: resumo do run — falha operacional NÃO some.
         op = [o for o in self.set_outcomes if o["status"] == "operational_failure"]
         nc = [o for o in self.set_outcomes if o["status"] == "no_coverage"]
@@ -4956,6 +4997,7 @@ class Scanner:
         self.stats["sets_complete_with_unpriced"] = (
             "; ".join(f"{o['set']}: {o['unpriced']}/{o['total']} sem preço" for o in cu)
             or "(nenhum)")
+        self.stats["sets_zero_ofertas"] = "; ".join(self.__dict__.get("zero_offer_sets") or []) or "(nenhum)"
         self.stats["sets_skip_list"] = "; ".join(skipped_info) or "(nenhum)"
         self.stats["listings_sem_preco"] = len(self.unpriced_rows)
         self.stats["saude_fonte_principal"] = self._source_health_line() or ""
@@ -5134,6 +5176,8 @@ class Scanner:
                       or to_bool(p.get("foil", False)))
             g = listing_dict.get("graded")
             if g is None or to_bool(g):      # B1n: graduado (ou sem a chave `graded`) NUNCA valida uma oferta raw
+                return False
+            if to_bool(p.get("signed")) or to_bool(p.get("altered")):   # nem assinada/alterada valida uma limpa
                 return False
             return cond == o.listing.condition and is_rev == bool(o.listing.foil)
 
@@ -5591,6 +5635,7 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
         # usa só Hub + frete -> sempre PARCIAL, com a lista dos custos não informados.
         "Data Ref.", "Rótulo Data Ref.", "Líquida", "Custos Não Informados",
         "Troca de Referência", "Acabamento Inferido (motivo)",
+        "Alerta Descrição",
     ]
     ws.append(headers)
 
@@ -5648,6 +5693,7 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
             opp.ref_data_at or "", opp.ref_data_label or "",
             *_liquid_label(opp, hub_fee_rate),
             opp.ref_swap or "", opp.ref_inferred or "",
+            opp.seller_alert or "",
         ])
 
     # ─── Formatação ───
@@ -5967,6 +6013,8 @@ def parse_args():
 PRIORITY_SET_CODES = [
     # Curados (daily) — códigos CardTrader
     "sfa", "scr", "par", "paf", "tef", "twm", "ssp", "dri", "blk", "jtg", "asc",
+    # Restante do G1 do skill /scan (Mega Evolution + SV): faltavam aqui e o --skip-backcatalog os descartava
+    "cri", "por", "pfl", "meg", "wht", "pre", "mew", "obf", "pal", "svi",
     # Scarlet & Violet (config.yaml) — sv1..sv10 + meio-sets
     "sv1", "sv2", "sv3", "sv3pt5", "sv4", "sv4pt5", "sv5", "sv6", "sv6pt5",
     "sv7", "sv8", "sv8pt5", "sv9", "sv10", "zsv10pt5", "me2pt5",
@@ -6176,13 +6224,19 @@ def main():
         )
         sys.exit(2)
 
+    missing_sets: list[str] = []
     sets_cfg = None if args.all_sets else (args.sets or cfg.get("sets"))
+    if getattr(args, "vintage", False) and not args.sets:
+        sets_cfg = None       # --vintage filtra o catálogo inteiro; a lista do config.yaml não se aplica
     if sets_cfg:
         wanted = {s.lower() for s in sets_cfg}
         expansions = [e for e in all_expansions if e.get("code", "").lower() in wanted]
-        missing = wanted - {e.get("code", "").lower() for e in expansions}
-        if missing:
-            log.warning(f"Sets não encontrados: {missing}")
+        missing_sets = sorted(wanted - {e.get("code", "").lower() for e in expansions})
+        if missing_sets:
+            log.error(f"Sets não encontrados na CardTrader (código inexistente): {', '.join(missing_sets)}")
+        if not expansions:
+            log.error("Nenhum dos sets pedidos existe na CardTrader — nada foi escaneado (isto NÃO é '0 deals').")
+            sys.exit(2)
     else:
         expansions = all_expansions
 
@@ -6260,6 +6314,7 @@ def main():
     scanner.breaker = None if args.no_source_breaker else SourceBreaker(
         window=max(2, args.source_window), min_samples=max(2, round(0.6 * max(2, args.source_window))),
         fail_rate=args.source_fail_rate, slow_s=args.source_slow_s, probe_every_s=args.source_probe_s)
+    scanner.missing_sets = missing_sets    # pedidos e inexistentes: entram no desfecho como NÃO avaliados
     if args.language.lower() != LANGUAGE_FILTER:
         log.warning(
             f"🌐 --language {args.language}: ofertas CT em '{args.language}', "
