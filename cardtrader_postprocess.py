@@ -384,6 +384,9 @@ def classify_decision(row, cfg: DecisionConfig, check_liquidity: bool = True):
     versao = _text(row.get("alerta_versao"))
     if versao:
         return "REVISAR", f"{versao}: o preço pode ser de outra impressão da mesma carta; margem {nm:.0%}"
+    menor = _text(row.get("alerta_menor_anuncio"))
+    if menor:
+        return "REVISAR", f"{menor}; margem {nm:.0%} sobre o valor de mercado"
     # Dono: sem referencia COMPATIVEL (edicao+variante exatas) nao se recomenda compra.
     # Coluna ausente (XLSX de scanner antigo) = scanner nao certificou → nao confirmada.
     inf = row.get("ref_inferido")
@@ -499,6 +502,7 @@ COLUMN_ALIASES = {
     "ref_inferido": ["ref_inferido","Acabamento Inferido (motivo)"],   # B1f: fonte principal velha trocada pelo tcgcsv
     "alerta_vendedor": ["alerta_vendedor","Alerta Descrição","Alerta Descricao"],
     "alerta_versao": ["alerta_versao","Alerta Versão","Alerta Versao"],
+    "alerta_menor_anuncio": ["alerta_menor_anuncio","Alerta Menor Anúncio","Alerta Menor Anuncio"],
     "variant_low_confidence": ["variant_low_confidence","Variante Baixa Confiança","Variante Baixa Confianca","low_confidence_variant"],
 }
 
@@ -1269,7 +1273,12 @@ def _origin_lines(scan_stats: dict | None, n_priced: int) -> list[str]:
         out.append(f"_Fora pelo piso em US$: {low or 0} oferta(s) com valor de mercado abaixo dele e {unk or 0} barata(s) "
                    "sem valor de mercado para conferir (não aparecem em nenhuma aba)._")
     if nc:
-        out.append(f"_--chase-only descartou {nc} oferta(s) antes da precificação (não aparecem em nenhuma aba)._")
+        nd, names = num("skipped_non_chase_deals"), _text(st.get("fora_das_procuradas"))
+        out.append(f"_--chase-only descartou {nc} oferta(s) que não são das cartas mais procuradas"
+                   + (f"; {nd} passariam no corte de margem: {names}" if nd else "") + "._")
+    novos = _text(st.get("sets_novos"))
+    if novos:
+        out.append(f"_🆕 Coleção nova fora das listas do scanner: {novos}._")
     if no:
         out.append(f"_--opportunities-only descartou {no} oferta(s) precificada(s) abaixo do corte (não aparecem em nenhuma aba)._")
     return out
@@ -1950,6 +1959,9 @@ def build_delivery_markdown(
         _ve = _text(row.get("alerta_versao"))
         if _ve and _ve not in flag:
             flag = (flag + f" · {_ve}").strip(" ·")
+        _lo = _text(row.get("alerta_menor_anuncio"))
+        if _lo and _lo not in flag:
+            flag = (flag + f" · {_lo}").strip(" ·")
         _sw = str(row.get("ref_swap") or "").strip()
         if _sw and _sw.lower() != "nan":
             flag = (flag + " · " + _sw).strip(" ·")

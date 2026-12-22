@@ -129,8 +129,9 @@ python cardtrader_scanner.py \
 ## 4. Postprocess + entrega (por grupo, formato OBRIGATÓRIO)
 
 Assim que **cada grupo** terminar (não espere os outros). Para a liquidez (que libera COMPRA) adicione
-`--pc-refs N` (consultas únicas ao PriceCharting) e, se ele bloquear (403), `--pc-firecrawl N` (pago, 1 crédito por
-página, **teto 100 por scan**; padrão 0 = não gasta):
+`--pc-refs N` (consultas únicas ao PriceCharting). Se ele bloquear (403), a linha fica em REVISAR com "liquidez não
+verificada" e segue assim: **não** ligue a consulta paga (Firecrawl); a regra do dono é nenhum custo adicional.
+Leia também o rodapé: "Coleção nova fora das listas" pede incluir o set no G1, `config.yaml` e listas do scanner.
 
 ```bash
 python cardtrader_postprocess.py \

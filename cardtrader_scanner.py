@@ -316,7 +316,7 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, asdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -332,7 +332,7 @@ from openpyxl.utils import get_column_letter
 import ct_refage
 import ct_variants
 from ct_chase import CHASE_ONLY_TIERS, CHASE_TIER_ORDER, classify_chase_tier  # unico dono do chase (informativo)
-from ct_economics import Costs, compute as compute_economics  # unico dono da margem
+from ct_economics import Costs, compute as compute_economics, low_listing_alert  # unico dono da margem
 
 # ─── v2.3.2 fix (bug-hunt 2026-05-17): força UTF-8 no I/O ─────────────────────
 # Paridade com postprocess (commit 26c27bd). openpyxl.Workbook.save() pega
@@ -1156,6 +1156,7 @@ class Opportunity:
     ref_inferred: str = ""   # B1g: acabamento INFERIDO da referência (motivo); "" = declarado pela CardTrader
     seller_alert: str = ""   # trechos da descrição do vendedor que contradizem a oferta ("" = nenhum)
     version_alert: str = ""  # impressão especial declarada só na oferta ou só na referência ("" = nenhuma)
+    tcg_low_usd: Optional[float] = None   # menor anúncio do TCGplayer (qualquer condição) na mesma edição/acabamento
     ref_swap: str = ""   # B1f: referência da fonte principal (velha) trocada pela do tcgcsv (mais nova)
 
 
@@ -1546,6 +1547,7 @@ class PricingProvider(ABC):
         self.last_offer_variant, self.last_divided, self.last_era_missing = None, False, False
         self.last_ref_data_at = None
         self.last_ref_inferred = ""
+        self.last_low = None            # menor anúncio do TCGplayer (US$) na MESMA chave do preço de mercado
         self.last_product_name = ""     # nome do produto/carta da referência (impressão especial vem no nome)
 
     offer_version: str = ""             # blueprint.version da oferta em consulta (ver Scanner._ask)
@@ -1556,6 +1558,7 @@ class PricingProvider(ABC):
         self.last_ref_inferred = inferred or ""   # B1g: acabamento INFERIDO da referência (texto) ou ""
         self.last_ref_status, self.last_ref_reason = m.status, m.reason
         self.last_ref_key = m.key
+        self.last_low = (prices.get(m.key) or {}).get("low") if m.key else None
         self.last_available_keys = ct_variants.available_keys(prices)
         self.last_divided = ct_variants.is_divided(prices)
         self.last_ref_exact = ct_variants.is_exact(m, *offer)
@@ -2295,6 +2298,44 @@ def resolve_tcgcsv_group_ids(
         return []
     gid = resolve_tcgcsv_group_id(ptcg_setcodes, set_name, groups)
     return [gid] if gid else []
+
+
+NEW_SET_WINDOW_DAYS = 365          # lançamento mais antigo que isso não é "novo"
+NON_CHASE_LIST_MAX = 20            # cartas acima do corte citadas pelo nome quando o --chase-only as deixa de fora
+_EXPANSION_GROUP = re.compile(r"^[A-Z]{2,5}\d*\s*:\s*(.+)$")            # "ME05: Pitch Black"; promo avulsa não tem prefixo
+_NOT_A_SET = re.compile(r"\b(promos?|energ(y|ies)|decks?|trainer kits?|championships?)\b", re.I)
+
+
+def new_sets_outside_lists(groups: list, catalog: list, scanned: list, today: Optional[date] = None) -> list[str]:
+    """Coleções lançadas no último ano (ou já anunciadas) que o tcgcsv tem e o scanner não: fora de
+    CT_SET_TO_TCGCSV_GROUP_IDS e fora deste run. As listas são mantidas à mão; isto só AVISA, com o código da
+    CardTrader quando o nome bate (nome exato, sem o prefixo)."""
+    today = today or date.today()
+    known = {gid for ids in CT_SET_TO_TCGCSV_GROUP_IDS.values() for gid in ids}
+    norm = lambda s: re.sub(r"[^a-z0-9]+", "", (s or "").lower())  # noqa: E731
+    by_name: dict[str, list] = {}
+    for e in catalog:
+        code = (e.get("code") or "").lower()
+        if code and code not in CT_JP_SETCODE_COLLISIONS:
+            by_name.setdefault(norm(e.get("name")), []).append(code)
+    done = {(c or "").lower() for c in scanned}
+    out = []
+    for g in sorted(groups, key=lambda g: str(g.get("publishedOn") or "")):
+        m = _EXPANSION_GROUP.match((g.get("name") or "").strip())
+        rel = ct_variants.valid_published_on(g.get("publishedOn"))
+        if not m or not rel or g.get("groupId") in known or _NOT_A_SET.search(m.group(1)):
+            continue
+        released = date.fromisoformat(rel)
+        if (today - released).days > NEW_SET_WINDOW_DAYS:
+            continue
+        name = m.group(1).strip()
+        codes = by_name.get(norm(name)) or []
+        if any(c in done for c in codes):
+            continue
+        when = f"{'lançada' if released <= today else 'sai'} em {released:%d/%m/%Y}"
+        out.append(f"{name} ({when}; " + (f"na CardTrader: --sets {codes[0]})" if len(codes) == 1
+                                          else "código na CardTrader não identificado pelo nome)"))
+    return out
 
 
 class TcgCsvFallbackProvider(PricingProvider):
@@ -4673,6 +4714,9 @@ class Scanner:
         # Filtro --chase-only: só TOP/MID passam.
         if self.chase_only and chase_tier not in CHASE_ONLY_TIERS:
             self.stats["skipped_non_chase"] += 1
+            if not below_threshold:      # passaria no corte: o filtro esconde, mas a entrega diz quais são
+                self.__dict__.setdefault("_non_chase_deals", []).append(
+                    (margin, f"{l.card_name} {l.collector_number} ({l.set_code}) {margin:.0%}"))
             return None
         ref_data_at = self._pa(source_provider, "last_ref_data_at", str, "") or ""
         fetched = self._pa(source_provider, "last_price_fetched_at", str, "") or ""
@@ -4708,6 +4752,7 @@ class Scanner:
                                                               english=self.language.lower() == LANGUAGE_FILTER),
             version_alert=ct_variants.print_mismatch_alert(
                 l.card_name, l.version, self._pa(source_provider, "last_product_name", str, "")),
+            tcg_low_usd=self._pa(source_provider, "last_low", (int, float), None),
             ref_compatible=self._pa(source_provider, "last_ref_exact", bool, False),
             ref_inferred=self._inferred_note(l, source_provider),
             ref_data_at=ref_data_at, ref_data_label=ref_label,
@@ -4863,6 +4908,24 @@ class Scanner:
         if "breaker" not in self.__dict__:
             self.breaker = SourceBreaker()
         return self.breaker
+
+    def _new_sets_text(self, scanned: list) -> str:
+        """Texto do alarme de coleção nova ("" = nenhuma). Só roda quando o main informou o catálogo da CardTrader
+        (`self.catalog`) e o run já baixou a lista de sets do tcgcsv (fonte padrão: sempre). Nunca derruba o scan."""
+        catalog = self.__dict__.get("catalog")
+        if not catalog:
+            return ""
+        bulk = self.pricing if isinstance(self.pricing, TcgCsvFallbackProvider) else self.__dict__.get("tcgcsv")
+        if bulk is None or not getattr(bulk, "_groups_fetched", False):
+            return ""                       # nenhum set deste run precisou do tcgcsv: não abre consulta só para o aviso
+        try:
+            groups = getattr(bulk, "_groups", None)
+            if not groups:
+                return "não conferido (lista de sets do tcgcsv indisponível)"
+            return "; ".join(new_sets_outside_lists(groups, catalog, scanned))
+        except Exception as e:  # noqa: BLE001 — aviso informativo
+            log.warning(f"Alarme de coleção nova não pôde ser calculado: {type(e).__name__}: {e}")
+            return "não conferido (erro ao ler a lista de sets)"
 
     def _tcgcsv_can_fallback(self) -> bool:
         """v2.23: True se o fallback tcgcsv está habilitado E disponível.
@@ -5078,6 +5141,11 @@ class Scanner:
         self.stats["saude_fonte_principal"] = self._source_health_line() or ""
         self.stats["cobertura_baixa"] = " | ".join(self._low_coverage())
         self._count_inferred(opps)
+        deals = sorted(self.__dict__.get("_non_chase_deals") or [], key=lambda d: -d[0])
+        self.stats["skipped_non_chase_deals"] = len(deals)
+        self.stats["fora_das_procuradas"] = "; ".join(t for _m, t in deals[:NON_CHASE_LIST_MAX]) + (
+            f"; e mais {len(deals) - NON_CHASE_LIST_MAX}" if len(deals) > NON_CHASE_LIST_MAX else "")
+        self.stats["sets_novos"] = self._new_sets_text([e.get("code") for e in expansions])
         _by: dict = {}
         for o in opps:
             _by[o.price_source or "?"] = _by.get(o.price_source or "?", 0) + 1
@@ -5210,6 +5278,13 @@ class Scanner:
         inf = (getattr(self, "stats", {}) or {}).get("acabamento_inferido")
         if inf:
             lines.append(f"Acabamento INFERIDO da referência (Ref Compatível = Inferido; nunca COMPRA), por set: {inf}")
+        st = getattr(self, "stats", {}) or {}
+        if st.get("skipped_non_chase"):
+            k = st.get("skipped_non_chase_deals", 0)
+            lines.append(f"--chase-only deixou de fora {st['skipped_non_chase']} oferta(s), {k} delas acima do corte"
+                         + (f": {st.get('fora_das_procuradas')}" if k else ""))
+        if st.get("sets_novos"):
+            lines.append(f"🆕 Coleção nova fora das listas do scanner: {st['sets_novos']}")
         n = len(getattr(self, "unpriced_rows", []))
         if n:
             lines.append(f"{n} listings sem preço — ver aba 'Sem preço' do XLSX")
@@ -5732,6 +5807,8 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
         "Data Ref.", "Rótulo Data Ref.", "Líquida", "Custos Não Informados",
         "Troca de Referência", "Acabamento Inferido (motivo)",
         "Alerta Descrição", "Alerta Versão",
+        # menor anúncio do TCGplayer e o motivo para desconfiar da margem (calculado sobre o preço de checkout, se houver)
+        "TCG Menor Anúncio (USD)", "Alerta Menor Anúncio",
     ]
     ws.append(headers)
 
@@ -5790,6 +5867,8 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
             *_liquid_label(opp, hub_fee_rate),
             opp.ref_swap or "", opp.ref_inferred or "",
             opp.seller_alert or "", opp.version_alert or "",
+            opp.tcg_low_usd,
+            low_listing_alert((opp.live_price_brl or opp.ct_price_brl) / usd_brl, opp.tcg_market_usd, opp.tcg_low_usd),
         ])
 
     # ─── Formatação ───
@@ -6408,6 +6487,7 @@ def main():
     scanner.breaker = None if args.no_source_breaker else SourceBreaker(
         window=max(2, args.source_window), min_samples=max(2, round(0.6 * max(2, args.source_window))),
         fail_rate=args.source_fail_rate, slow_s=args.source_slow_s, probe_every_s=args.source_probe_s)
+    scanner.catalog = all_expansions       # para o alarme de coleção nova fora das listas
     scanner.missing_sets = missing_sets    # pedidos e inexistentes: entram no desfecho como NÃO avaliados
     if args.language.lower() != LANGUAGE_FILTER:
         log.warning(

@@ -171,3 +171,26 @@ def compute(ref_brl, compra_brl, *, compra_inclui_hub: bool,
     if not all(v is None or math.isfinite(v) for v in vals.values()):
         return Economics("resultado nao finito (compra/referencia fora de escala)", **comum)
     return Economics(None, liquida_definitiva=not faltam, **vals, **comum)
+
+
+# ── Sinal do MENOR ANÚNCIO da referência (dono, 2026-12-22) ─────────────────
+LOW_LISTING_ABOVE_RATIO = 2.0    # menor anúncio > 2x o valor de mercado = referência parada/pouco confiável
+
+
+def low_listing_alert(compra_usd, mercado_usd, menor_usd) -> str:
+    """Motivo para desconfiar da margem pelo menor anúncio ATUAL do TCGplayer ("" = nada a avisar ou sem dado).
+    Só sinaliza: nunca muda margem nem preço. O menor anúncio vale para QUALQUER condição (pode ser carta gasta),
+    por isso a linha vai para conferência e não é descartada."""
+    try:
+        compra, mercado, menor = float(compra_usd), float(mercado_usd), float(menor_usd)
+    except (TypeError, ValueError):
+        return ""
+    if not all(math.isfinite(v) and v > 0 for v in (compra, mercado, menor)):
+        return ""
+    if menor <= compra:
+        return (f"já há anúncio no TCGplayer por US$ {menor:.2f}, igual ou abaixo da compra (US$ {compra:.2f}); "
+                "pode ser carta em condição pior")
+    if menor > LOW_LISTING_ABOVE_RATIO * mercado:
+        return (f"o menor anúncio do TCGplayer (US$ {menor:.2f}) passa do dobro do valor de mercado "
+                f"(US$ {mercado:.2f}): referência pouco confiável")
+    return ""

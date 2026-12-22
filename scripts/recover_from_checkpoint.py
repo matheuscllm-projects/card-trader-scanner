@@ -243,6 +243,7 @@ def _reconstruct_opportunity(d: dict) -> Opportunity:
         # sem estes dois o recovery promovia linha "Inferido" (só REVISAR) a "Sim" (liberada para COMPRA)
         ref_inferred=d.get("ref_inferred", "") or "",
         ref_swap=d.get("ref_swap", "") or "",
+        tcg_low_usd=d.get("tcg_low_usd"),
     )
 
 
