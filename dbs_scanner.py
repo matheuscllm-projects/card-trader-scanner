@@ -724,6 +724,7 @@ def main(argv: list[str] | None = None) -> int:
             rows, stats, semref = [], dict.fromkeys(total_stats, 0), []
         for k in stats:
             total_stats[k] += stats[k]
+        total_stats["_falhas_seguidas"] = 0      # uma queda da API numa expansão não desliga a conferência das próximas
         if not args.no_checkout:
             confirm_checkout(rows, rates, args.threshold, lambda b: fetch_blueprint_offers(b, headers), total_stats)
         all_rows.extend(rows)

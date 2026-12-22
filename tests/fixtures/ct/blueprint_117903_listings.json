@@ -33,8 +33,8 @@
     "too_many_request_for_cancel_as_seller": false,
     "user_type": "pro",
     "one_day_ready": false,
-    "id": 164440,
-    "username": "PokePosta-Store",
+    "id": 1,
+    "username": "loja-exemplo-1",
     "can_sell_via_hub": true
    },
    "price": {
@@ -67,8 +67,8 @@
    },
    "graded": false,
    "user": {
-    "id": 469230,
-    "username": "Derek Lankford",
+    "id": 2,
+    "username": "vendedor-exemplo-2",
     "user_type": "normal",
     "country_code": "US",
     "max_sellable_in24h_quantity": null,
@@ -107,8 +107,8 @@
    },
    "graded": false,
    "user": {
-    "id": 49706,
-    "username": "LevelUp WeHaveFun",
+    "id": 3,
+    "username": "loja-exemplo-3",
     "user_type": "pro",
     "country_code": "IT",
     "max_sellable_in24h_quantity": null,

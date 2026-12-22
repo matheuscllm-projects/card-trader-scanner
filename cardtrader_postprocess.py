@@ -362,6 +362,9 @@ def classify_decision(row, cfg: DecisionConfig, check_liquidity: bool = True):
         return "REVISAR", f"Margem {nm:.0%} entre {cfg.revisar_min_net:.0%}-{cfg.min_net_margin:.0%} (borderline)"
     if profit < cfg.min_lucro_liq:
         return "REVISAR", f"Margem {nm:.0%} OK mas lucro R${profit:.0f} < R${cfg.min_lucro_liq:.0f}"
+    if val == "OUTRO_ANUNCIO":
+        return "REVISAR", (f"o preço conferido é de outro anúncio do mesmo vendedor, bem abaixo do visto no scan: "
+                           f"confira se é a mesma carta; margem {nm:.0%}")
     if val == "MARKUP_TIER_ANOMALOUS" or val == "ANOMALOUS_MARKUP":
         return "REVISAR", f"Markup anomalo (>45%); margem {nm:.0%}"
     if val not in ("VALIDATED_REAL", "VALIDATED_MARKUP"):
@@ -890,7 +893,7 @@ def build_validate_manually_sheet(all_listings: pd.DataFrame) -> pd.DataFrame:
     # Validation flags
     if "Validação" in df.columns:
         val_up = df["Validação"].astype(str).str.upper()
-        mask = mask | val_up.isin({"STALE", "PRICE_CHANGED", "API_ERROR"})
+        mask = mask | val_up.isin({"STALE", "PRICE_CHANGED", "API_ERROR", "OUTRO_ANUNCIO"})
     # Vintage suspect set
     if "Set" in df.columns:
         codes = df["Set"].astype(str).apply(_extract_set_code_from_label)

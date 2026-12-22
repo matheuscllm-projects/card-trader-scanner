@@ -97,6 +97,7 @@ def test_full_number_tie_break_also_checks_the_name():
     ("Professor's Research", "Professor's Research (Professor Oak)"), ("Boss's Orders", "Boss's Orders (Giovanni)"),
     ("N's Zoroark ex", "N's Zoroark ex - 185/159"), ("Darkness Energy", "Basic Darkness Energy"), ("Dark Energy", "Energy"),
     ("Rapid Strike Urshifu VMAX", "Urshifu VMAX (Rapid Strike)"), ("Team Rocket", "Team Rocket's Mewtwo"), ("Ho-Oh", "HoOh"),
+    ("White Kyurem EX", "White Kyurem EX - BW63 (Black Star Promo)"), ("Kyurem", "Black Kyurem"), ("Tapu Lele GX", "Tapu Lele GX (Secret)"),
     ("M Rayquaza EX", "Mega Rayquaza EX"), ("Charizard LV.X", "Charizard"), ("Rocket's Sneasel ex", "Rocket's Sneasel ex"), ("Pikachu & Zekrom GX", "Pikachu & Zekrom GX (Alternate Art Secret)")])
 def test_same_card_with_different_spelling_is_never_a_conflict(ct, ref):
     assert cv.names_conflict(ct, ref) is False
@@ -108,14 +109,21 @@ def test_same_card_with_different_spelling_is_never_a_conflict(ct, ref):
                                     ("Team Rocket's Mewtwo ex", "Team Rocket's Nidoking ex"), ("Dark Blastoise", "Dark Charizard"),
                                     ("Mega Lucario ex", "Mega Gardevoir ex"), ("Alolan Vulpix", "Alolan Exeggutor"),
                                     ("Brock\u2019s Onix", "Brock's Geodude"), ("Uxie LV.X", "Mesprit LV.X"), ("Latias", "Latios"),
-                                    ("Basic Fire Energy", "Basic Water Energy"), ("Mew ex", "Mewtwo ex")])
+                                    ("Basic Fire Energy", "Basic Water Energy"), ("Mew ex", "Mewtwo ex"),
+                                    ("Iron Hands ex", "Iron Valiant ex"), ("Tapu Lele GX", "Tapu Koko GX"),
+                                    ("Professor Elm", "Professor Oak"), ("Black Kyurem ex", "White Kyurem ex"),
+                                    ("Great Ball", "Great Tusk"), ("Double Rainbow Energy", "Double Colorless Energy"),
+                                    ("Rare Candy", "Rare Fossil"), ("Pidgeot", "Pidgeotto"), ("Nidorino", "Nidorina"),
+                                    ("Rapid Strike Urshifu VMAX", "Single Strike Urshifu VMAX"), ("Alolan Raichu", "Galarian Raichu")])
 def test_different_cards_conflict_even_when_they_share_the_card_type(ct, ref):
     assert cv.names_conflict(ct, ref) is True
 
 
 # ───────── descrição do vendedor contradiz a oferta (caso real: Typhlosion uf 017 "non holo", ref. US$ 979,82) ─────────
 @pytest.mark.parametrize("desc", ["non holo", "NON-HOLO version", "light scratches", "Lightly Played", "NM/LP", "japanese",
-                                  "proxy card", "signed by the artist", "small crease", "jumbo", "reverse holo"])
+                                  "proxy card", "signed by the artist", "small crease", "jumbo", "reverse holo",
+                                  "Excellent", "NM/EX", "MP", "Poor", "GD", "edge wear", "print line", "stained", "JP", "ITA", "italiano",
+                                  "Deutsch", "español", "NM or LP", "Not mint, LP", "no returns, played condition", "no returns. LP"])
 def test_contradicting_description_is_flagged(desc):
     assert cv.seller_description_alert(desc, finish=cv.FIN_HOLO, first_edition=False), desc
 
@@ -123,7 +131,9 @@ def test_contradicting_description_is_flagged(desc):
 @pytest.mark.parametrize("desc", ["", None, "17/115", "pack fresh, no scratches", "never played", "unplayed NM", "Near Mint",
                                   "no whitening", "not signed", "120 HP", "Pikachu ex", "Staraptor SP", "non reverse",
                                   "ships from Italy", "playset available", "see my other cards", "NM-M", "Italian seller", "damage free",
-                                  "no scratches or whitening"])
+                                  "no scratches or whitening", "no creases, dents or scratches", "free of scratches", "scratch free",
+                                  "without any damage", "no signs of whitening", "0 whitening", "LP free", "never been played",
+                                  "Original, not a proxy", "ships from Japan", "no visible wear", "Pikachu 120 HP ex"])
 def test_ordinary_description_is_not_flagged(desc):
     assert cv.seller_description_alert(desc, finish=cv.FIN_HOLO, first_edition=False) == "", desc
 
@@ -335,3 +345,68 @@ def test_recovery_keeps_inferred_and_alerts_so_the_row_is_not_promoted(tmp_path)
 
 def test_priority_list_has_only_cardtrader_codes_with_a_reference():
     assert [c for c in sc.PRIORITY_SET_CODES if c not in sc.CT_SET_TO_TCGCSV_GROUP_IDS] == []
+
+
+# ───────── 2ª revisão ─────────
+def test_contradiction_at_the_end_of_a_long_description_still_reaches_the_row():
+    s = _s()
+    s.threshold, s.keep_all_priced, s.chase_only = 0.30, True, False
+    s.stats.update(tcg_price_found=0, opportunities_found=0, priced_below_threshold=0)
+    l = s._parse_listing(_raw("Loja com envio rápido. " * 20 + "Card is non holo, lightly played"), BP)
+    prov = _real_provider("uf", 1398, "EX Unseen Forces", "2005-08-01T00:00:00",
+                          [{"pid": 1, "name": "Typhlosion", "number": "17/115", "rarity": "Holo Rare", "prices": [["Holofoil", 979.82]]}])
+    o = s._build_opportunity(l, prov.market_price_usd(l.card_name, "uf", l.collector_number, rarity=l.rarity), prov)
+    assert l.description_flagged and "non holo" in o.seller_alert
+
+
+def _clean(cents, _id, **props):
+    r = _raw("17/115", **props)
+    r["price"]["cents"], r["id"] = cents, _id
+    return r
+
+
+def test_copy_in_another_language_never_validates_the_english_one():
+    s = _s()
+    o = _opp()
+    o.listing = s._parse_listing(_clean(34536, 1), BP)
+    s._enrich_validation(o, [_clean(5000, 2, pokemon_language="it"), _clean(34536, 1)])
+    assert o.live_price_brl == pytest.approx(345.36)
+    s._enrich_validation(o, [_clean(5000, 2, pokemon_language="it")])
+    assert o.validation_status == "STALE"
+
+
+@pytest.mark.parametrize("live_id,status,decision", [(1, "VALIDATED_REAL", "COMPRA"), (2, "OUTRO_ANUNCIO", "REVISAR")])
+def test_much_cheaper_live_price_only_counts_for_the_same_listing(tmp_path, live_id, status, decision):
+    s = _s()
+    s.threshold, s.keep_all_priced, s.chase_only = 0.30, True, False
+    s.stats.update(tcg_price_found=0, opportunities_found=0, priced_below_threshold=0)
+    l = s._parse_listing(_clean(34536, 1), BP)
+    prov = _real_provider("uf", 1398, "EX Unseen Forces", "2005-08-01T00:00:00",
+                          [{"pid": 1, "name": "Typhlosion", "number": "17/115", "rarity": "Holo Rare", "prices": [["Holofoil", 979.82]]}])
+    o = s._build_opportunity(l, prov.market_price_usd(l.card_name, "uf", l.collector_number, rarity=l.rarity), prov)
+    s._enrich_validation(o, [_clean(5000, live_id)])
+    assert o.validation_status == status
+    df = pp.enrich_df(pd.DataFrame([_xlsx_rows(tmp_path, [o])[2][0]]))
+    df["ref_age_dias"] = 1.0
+    assert pp.classify_decision(df.iloc[0], pp.DecisionConfig(), check_liquidity=False)[0] == decision
+
+
+def test_declared_print_picks_its_own_product_among_the_same_number():
+    p = _real_provider("pre", 23821, "SV: Prismatic Evolutions", "2025-01-17T00:00:00", [
+        {"pid": i, "name": n, "number": "074/131", "rarity": "Common", "prices": [["Normal", px]]}
+        for i, (n, px) in enumerate([("Eevee", 0.3), ("Eevee (Poke Ball Pattern)", 9.0), ("Eevee (Master Ball Pattern)", 60.0)], 1)])
+    s = _s()
+    bp = {117903: {"name": "Eevee", "version": "Master Ball", "fixed_properties": {"pokemon_rarity": "Common"}}}
+    l = s._parse_listing(_raw("", collector_number="074"), bp)
+    l.set_code = "pre"
+    assert s._ask(p, l) == 60.0 and p.last_product_name == "Eevee (Master Ball Pattern)"
+    l.version = ""
+    assert s._ask(p, l) == 0.3                       # a versão da oferta anterior não vaza para a seguinte
+    l.version = "Staff"
+    assert s._ask(p, l) == 0.3 and "staff" in cv.print_mismatch_alert(l.card_name, l.version, p.last_product_name)
+
+
+@pytest.mark.parametrize("product", ["Pikachu (Pokemon Center Exclusive)", "Pikachu (Sheen Holo)", "Pikachu (Build & Battle)",
+                                     "Pikachu (Holiday Calendar)", "Pikachu (Professor Program)"])
+def test_promo_reference_for_a_regular_offer_is_flagged(product):
+    assert cv.print_mismatch_alert("Pikachu", "", product)

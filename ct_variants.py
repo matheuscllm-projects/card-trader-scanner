@@ -480,7 +480,7 @@ def _full_number(raw) -> tuple:
     return (z(num), z(den) if den.strip() else None)
 
 
-def resolve_candidates(cands: list, card_name, collector_number):
+def resolve_candidates(cands: list, card_name, collector_number, version: str = ""):
     """Vários PRODUTOS da referência com a mesma chave (numerador). Devolve (candidato|None, motivo).
 
     Só casa se um dado DECLARADO da oferta desempata de forma inequívoca: (1) número COMPLETO com
@@ -490,6 +490,13 @@ def resolve_candidates(cands: list, card_name, collector_number):
     n = len(cands)
     if n <= 1:
         return (cands[0] if cands else None), ""
+    # impressão especial DECLARADA na oferta ("Master Ball") e UM só produto com exatamente essa impressão e o mesmo nome
+    mine = print_markers(version) and print_markers(card_name, version)
+    if mine:
+        same = [c for c in cands if print_markers(c.get("name")) == mine and set(_name_core(card_name)) <= set(_name_core(c.get("name")))]
+        if len(same) == 1 and ("/" not in str(collector_number or "")
+                               or _full_number(same[0].get("number")) == _full_number(collector_number)):
+            return same[0], ""
     lists = []
     if "/" in str(collector_number or ""):
         off_num = _full_number(collector_number)
@@ -520,7 +527,11 @@ _NAME_TYPE_WORDS = frozenset({"ex", "gx", "v", "vmax", "vstar"})
 _NAME_FORM_WORDS = frozenset({
     "team", "rocket", "dark", "light", "mega", "m", "primal", "shining", "radiant", "galarian", "alolan", "hisuian",
     "paldean", "ancient", "origin", "forme", "single", "rapid", "strike", "ultra", "lv", "lvx", "x", "star", "gold", "delta",
-    "species", "legend", "prime", "break", "tag", "basic", "special", "energy", "the", "of", "and"})
+    "species", "legend", "prime", "break", "tag", "basic", "special", "energy", "the", "of", "and",
+    "iron", "tapu", "professor", "great", "double", "rare", "mr", "black", "white", "super"})
+# Formas que se excluem: mesmo Pokémon, cartas diferentes ("Black Kyurem ex" × "White Kyurem ex").
+_NAME_RIVAL_FORMS = ({"black", "white"}, {"single", "rapid"}, {"dark", "light"}, {"alolan", "galarian", "hisuian", "paldean"})
+_NAME_RIVALS = {frozenset({"nidorino", "nidorina"})}
 
 
 def _ascii_lower(text) -> str:
@@ -545,9 +556,14 @@ def names_conflict(offer_name, product_name) -> bool:
     a, b = _name_core(offer_name), _name_core(product_name)
     if not a or not b:
         a, b = _name_words(offer_name), _name_words(product_name)
+    fa, fb = (set(_WORDS.findall(re.sub(r"[(\[].*| - .*", "", _ascii_lower(n)))) for n in (offer_name, product_name))
+    if any(len(fa & g) == 1 and len(fb & g) == 1 and fa & g != fb & g for g in _NAME_RIVAL_FORMS):
+        return True
     if not a or not b or set(a) & set(b):
         return False
     ja, jb = "".join(a), "".join(b)
+    if ja != jb and (abs(len(ja) - len(jb)) >= 2 or frozenset({ja, jb}) in _NAME_RIVALS):
+        return True                                          # Pidgeot × Pidgeotto: 1 letra a menos é grafia, 2 já é outra carta
     return ja != jb and difflib.SequenceMatcher(None, ja, jb).ratio() < 0.86     # 1 letra de diferença = grafia
 
 
@@ -560,7 +576,10 @@ _PRINT_MARKERS = (
     ("jumbo", r"\b(?:jumbo|oversized?)\b"), ("league", r"\bleague\b"), ("winner", r"\bwinner\b"),
     ("place", r"\b(?:1st|2nd|3rd|4th|first|second|third|fourth) place\b"), ("championship", r"\bchampionships?\b"),
     ("theme deck", r"\b(?:theme deck|deck exclusive)s?\b"), ("shadowless", r"\bshadowless\b"),
-    ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b"), ("energy symbol", r"\benergy symbol\b"))
+    ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b"), ("energy symbol", r"\benergy symbol\b"),
+    ("exclusive", r"\bexclusive\b"), ("holo pattern", r"\b(?:sheen|mirror|confetti|galaxy|swirl) (?:holo|foil)"),
+    ("build & battle", r"\bbuild (?:&|and) battle\b"), ("holiday calendar", r"\bholiday calendar\b"),
+    ("professor program", r"\bprofessor program\b"), ("battle academy", r"\bbattle academy\b"))
 _PRINT_MARKERS = tuple((k, re.compile(p)) for k, p in _PRINT_MARKERS)
 _BALL = re.compile(r"\b(poke|master|great|ultra|love|friend|quick|dusk|premier) ?ball\b")
 
@@ -584,15 +603,28 @@ def print_mismatch_alert(offer_name, offer_version, product_name) -> str:
 # ─── Revisão 2026-12-22: descrição livre do vendedor que contradiz a oferta ──
 # Caso real (tests/fixtures/ct/blueprint_117903_listings.json): Typhlosion uf 017 anunciada como Holo Rare/NM com a
 # descrição "non holo" contra a referência holofoil de US$ 979,82. Só sinaliza (a linha vai a REVISAR).
-_NEG = r"(?<!no )(?<!not )(?<!non )(?<!non-)(?<!never )(?<!without )(?<!zero )(?<!or )"
+_DEFECT = (r"(?:(?:lightly|slightly|moderately|heavily|light|heavy)[ -]played|played|damaged?|creas(?:e|es|ed)|bent|(?:in)?dent(?:s|ed)?|"
+           r"scratch(?:es|ed)?|(?:edge |corner )?wear|whitening|print ?lines?|stain(?:s|ed)?|ink(?:ed)?)")
 _DESC_ALWAYS = re.compile(
-    _NEG + r"\b(?:(?:lightly|slightly|moderately|heavily|light|heavy)[ -]played|played|damaged?(?![ -]free)|creas(?:e|es|ed)|bent|dent(?:s|ed)?|"
-    r"scratch(?:es|ed)?|whitening|lp|proxy|fake|replica|orica|signed|autograph(?:ed)?|altered|jumbo|oversized?)\b", re.I)
+    r"\b(?:" + _DEFECT + r"|excellent|ex condition|(?:nm|lp)[/ -]*ex|poor|gd|lp|mp|proxy|fake|replica|orica|signed|autograph(?:ed)?|"
+    r"altered|jumbo|oversized?)\b", re.I)
 _DESC_FOREIGN = re.compile(
-    _NEG + r"\b(?:japanese|japan|jpn|korean|chinese|italian|german|french|spanish|portuguese)\b(?! (?:seller|shop|store|vanilla)\b)", re.I)
+    r"\b(?:japanese|japan|jpn|jap|jp|korean|chinese|italian|italiano|ita|german|deutsch|french|fran[cç]ais|spanish|espa[nñ]ol|"
+    r"portuguese|portugu[eê]s)\b(?! (?:seller|shop|store|vanilla)\b)", re.I)
 _DESC_NONHOLO = re.compile(r"\b(?:non|not|no)[ -]*holo", re.I)
-_DESC_REVERSE = re.compile(_NEG + r"\breverse\b", re.I)
-_DESC_UNLIMITED = re.compile(_NEG + r"\bunlimited\b|\b(?:non|not|no)[ -]*(?:1st|first)\b", re.I)
+_DESC_REVERSE = re.compile(r"\breverse\b", re.I)
+_DESC_UNLIMITED = re.compile(r"\bunlimited\b|\b(?:non|not|no)[ -]*(?:1st|first)\b", re.I)
+# Negação vale só até o termo: "no creases, dents or scratches", "never been played". "Not mint, LP" continua avisando.
+_NEG_BEFORE = re.compile(
+    r"(?:\b(?:no|without|zero|0|free (?:of|from))(?:\s+(?:any|visible|signs?|of|major|minor|noticeable)\b)*(?:[\s,/&]*(?:\b(?:or|and|nor|any)\b[\s,/&]*)*"
+    + _DEFECT + r"\b)*[\s,/&]*(?:\b(?:or|and|nor|any)\b[\s,/&]*)*|\b(?:not|never|non)[\s-]+(?:(?:been|a|an|ever)\s+)*)$", re.I)
+_FREE_AFTER = re.compile(r"[ -]free\b", re.I)
+
+
+def _contradictions(pattern, d: str) -> list:
+    return [m.group(0) for m in pattern.finditer(d)
+            if not _NEG_BEFORE.search(d[:m.start()]) and not _FREE_AFTER.match(d, m.end())
+            and not (pattern is _DESC_FOREIGN and re.search(r"\b(?:from|in)\s+$", d[:m.start()], re.I))]
 
 
 def seller_description_alert(description, finish: str, first_edition: bool, english: bool = True) -> str:
@@ -600,13 +632,13 @@ def seller_description_alert(description, finish: str, first_edition: bool, engl
     d = re.sub(r"\s+", " ", str(description or "")).strip()
     if not d:
         return ""
-    hits = [m.group(0) for m in _DESC_ALWAYS.finditer(d)]
+    hits = _contradictions(_DESC_ALWAYS, d)
     if english:
-        hits += [m.group(0) for m in _DESC_FOREIGN.finditer(d)]
+        hits += _contradictions(_DESC_FOREIGN, d)
     if finish == FIN_HOLO:
         hits += [m.group(0) for m in _DESC_NONHOLO.finditer(d)]
     if finish != FIN_REVERSE:
-        hits += [m.group(0) for m in _DESC_REVERSE.finditer(d)]
+        hits += _contradictions(_DESC_REVERSE, d)
     if first_edition:
-        hits += [m.group(0) for m in _DESC_UNLIMITED.finditer(d)]
+        hits += _contradictions(_DESC_UNLIMITED, d)
     return ", ".join(dict.fromkeys(h.strip().lower() for h in hits))

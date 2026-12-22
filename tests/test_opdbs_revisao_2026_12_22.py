@@ -147,3 +147,25 @@ def test_secondary_join_never_crosses_set_prefixes(mod, ref_number, matches):
     bp = dict(_bp(1), tcg_player_id=None)
     rows, _, _ = mod.build_rows(EXP, [bp], {1: [_offer(30000)]}, idx, RATES, 10.0, sec_index=mod.build_secondary_index(idx))
     assert len(rows) == matches
+
+
+@MODS
+def test_api_blip_in_one_expansion_does_not_turn_off_the_check_of_the_next(mod, monkeypatch, tmp_path):
+    exps = [{"id": 1, "code": "a1", "name": "A"}, {"id": 2, "code": "b2", "name": "B"}]
+    monkeypatch.setenv("CT_JWT", "x")
+    monkeypatch.setattr(mod, "fetch_op_expansions" if mod is op else "fetch_dbs_expansions", lambda h: exps)
+    monkeypatch.setattr(mod, "resolve_rates", lambda f: RATES)
+    monkeypatch.setattr(mod, "load_tcg_index", lambda **k: {i: {"name": f"Carta {i}", "url": f"https://tcg/{i}", "number": "",
+                                                                "prices": {"Foil": 100.0}, "lows": {}} for i in range(1, 6)})
+    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: (_ for _ in ()).throw(mod.requests.ConnectionError()))
+    monkeypatch.setattr(mod, "fetch_blueprints", lambda e, _h: [_bp(i) for i in ((1, 2, 3, 4) if e == 1 else (5,))])
+    monkeypatch.setattr(mod, "fetch_offers", lambda *_: {i: [_offer(30000)] for i in range(1, 6)})
+
+    def checkout(b, _h):
+        if b != 5:
+            raise RuntimeError("HTTP 500")
+        return [_offer(31000)]
+    monkeypatch.setattr(mod, "fetch_blueprint_offers", checkout)
+    assert mod.main(["--expansions", "a1", "b2", "--out", str(tmp_path / "s")]) == 0
+    md = (tmp_path / "s.md").read_text(encoding="utf-8")
+    assert "COMPRA (margem ≥ 30%) — 1" in md and "conferido em 1 linha(s)" in md

@@ -17,12 +17,21 @@ mantido como narrativa adicional além dos commits.
 - **`--sets` inexistente:** todos inexistentes → código 2, sem planilha; alguns → "NÃO avaliados" na entrega e código 23
   (antes: código 0). Set em que a CardTrader devolve 0 ofertas é avisado no cabeçalho.
 - `Retry-After` não inteiro num 429 não derruba mais o set.
+- **Cópia suspeita × limpa:** a cópia "non holo"/LP mais barata não esconde mais a cópia boa do mesmo vendedor; cada uma é
+  conferida pelo seu próprio anúncio.
+- **Impressão especial** (Staff, Prerelease, Poké/Master Ball, exclusivas…) declarada só na oferta ou só na referência →
+  coluna `Alerta Versão` e REVISAR. Com vários produtos no mesmo número, a `version` da CardTrader escolhe o produto.
+- **Conferência de preço:** cópia em outro idioma nunca valida a inglesa; outro anúncio do vendedor mais de 5% abaixo do
+  preço do scan → status `OUTRO_ANUNCIO` (REVISAR), antes `VALIDATED_REAL`.
+- **Recuperação de run interrompido** perdia "Inferido" e a linha voltava como "Sim" (liberada para COMPRA).
 
 **One Piece / Dragon Ball**
 - Linhas que passam no corte são refeitas com o **preço de checkout** (por carta); sem conferência → REVISAR.
   `--no-checkout` desliga.
 - Acabamento sem market price não usa mais o preço do outro acabamento (Normal sem preço × Foil US$ 40).
 - Oferta com preço 0/ausente não esconde a oferta válida; alterada nunca entra.
+- Vários acabamentos e nenhuma indicação de qual → sem referência (antes: o primeiro em ordem alfabética). O casamento por
+  nome + número não cruza prefixos de set (OP01-001 × ST01-001).
 - Expansão com falha de API não derruba o run: sai "NÃO avaliada" na entrega e o processo termina com 23.
 
 ## 2026-10-03 — v2.29: `--language` no scanner + `--ratio-column`/`--min-ratio` no postprocess (scan de ofertas em chinês)

@@ -1548,6 +1548,8 @@ class PricingProvider(ABC):
         self.last_ref_inferred = ""
         self.last_product_name = ""     # nome do produto/carta da referência (impressão especial vem no nome)
 
+    offer_version: str = ""             # blueprint.version da oferta em consulta (ver Scanner._ask)
+
     def _set_ref(self, m, prices: dict, offer: tuple, era_missing: bool,
                  rarity: Optional[str] = None, inferred: Optional[str] = None) -> None:
         self.last_offer_variant, self.last_era_missing = offer, era_missing
@@ -2585,7 +2587,7 @@ class TcgCsvFallbackProvider(PricingProvider):
                          foil: bool, rarity: Optional[str], first_edition: bool) -> Optional[float]:
         """B1i: mais de um PRODUTO na chave. Casa só se o número completo/nome exato desempata; senão
         INCOMPATIVEL "referência ambígua: N produtos com a mesma chave" (sem margem, sem Inferido)."""
-        chosen, why = ct_variants.resolve_candidates(cands, card_name, collector_number)
+        chosen, why = ct_variants.resolve_candidates(cands, card_name, collector_number, version=self.offer_version)
         rel = (self.__dict__.get("_set_released") or {}).get(set_code)
         self.last_set_release_date = rel
         self.last_ref_data_at = self._dump_at()
@@ -3662,7 +3664,7 @@ class Scanner:
             first_edition_known="first_edition" in props,
             reverse_unknown="pokemon_reverse" not in props,
             signed_or_altered=to_bool(props.get("signed")) or to_bool(props.get("altered")),
-            seller_description=str(raw.get("description") or "")[:300],
+            seller_description=str(raw.get("description") or ""),
             description_flagged=self._description_flagged(raw, props),
             version=str(bp.get("version") or ""),
             cardtrader_url=f"https://www.cardtrader.com/cards/{raw['blueprint_id']}",
@@ -3678,6 +3680,13 @@ class Scanner:
                 or ""
             ).strip(),
         )
+
+    @staticmethod
+    def _ask(provider, l: "Listing"):
+        """Preço da referência para a oferta: acabamento, raridade, edição e a impressão especial (`version`)."""
+        provider.offer_version = l.version
+        return provider.market_price_usd(l.card_name, l.set_code, l.collector_number, foil=l.foil,
+                                         rarity=l.rarity, first_edition=l.first_edition)
 
     def _description_flagged(self, raw: dict, props: dict) -> bool:
         """A descrição contradiz a oferta? Antes de haver referência o acabamento é o do rótulo (reverse ou não)."""
@@ -4018,10 +4027,7 @@ class Scanner:
         handled: set = set()
         for l in listings:
             try:
-                price = self.tcgcsv.market_price_usd(
-                    l.card_name, l.set_code, l.collector_number,
-                    foil=l.foil, rarity=l.rarity, first_edition=l.first_edition,
-                )
+                price = self._ask(self.tcgcsv, l)
             except Exception as e:  # noqa: BLE001
                 # B1c: falha de infraestrutura NUNCA vira "sem ref compatível" definitivo
                 log.debug(f"  tcgcsv pricing falhou {l.card_name}: {e!r}")
@@ -4401,12 +4407,7 @@ class Scanner:
             _r0 = getattr(self.pricing, "retry_5xx", 0)
             _r0 = _r0 if isinstance(_r0, int) else 0
             try:
-                tcg_market = self.pricing.market_price_usd(
-                    l.card_name, l.set_code, l.collector_number,
-                    foil=l.foil,  # H2 fix: foil/reverse-aware variant selection
-                    rarity=l.rarity,  # v2.18: holo rare → holofoil; base → normal
-                    first_edition=l.first_edition,  # B1: edição exata
-                )
+                tcg_market = self._ask(self.pricing, l)
             except (requests.ConnectionError, requests.Timeout) as e:
                 # v2.9: erros de rede transientes — já foram retried pelo provider.
                 # Log debug (não vira WARNING flood), conta como pricing_failure
@@ -4735,8 +4736,7 @@ class Scanner:
         r0 = r0 if isinstance(r0, int) else 0
         infra = False
         try:
-            px = alt.market_price_usd(l.card_name, l.set_code, l.collector_number, foil=l.foil,
-                                      rarity=l.rarity, first_edition=l.first_edition)
+            px = self._ask(alt, l)
         except (requests.ConnectionError, requests.Timeout) as e:
             infra, px = True, None
             log.debug(f"  pokemontcg.io (2ª fonte) falhou {l.card_name}: {e!r}")
@@ -4783,8 +4783,7 @@ class Scanner:
         try:
             if not self.tcgcsv.prefill_set(exp_code, self._ptcg_setcodes_for(exp_code), exp_name):
                 return None
-            px = self.tcgcsv.market_price_usd(l.card_name, l.set_code, l.collector_number, foil=l.foil,
-                                              rarity=l.rarity, first_edition=l.first_edition)
+            px = self._ask(self.tcgcsv, l)
         except Exception as e:  # noqa: BLE001 — falha do tcgcsv aqui só mantém a referência velha (marcada)
             log.debug(f"  troca por idade: tcgcsv falhou {l.card_name}: {e!r}")
             return None
@@ -5199,6 +5198,8 @@ class Scanner:
                 return False
             if to_bool(p.get("signed")) or to_bool(p.get("altered")):   # nem assinada/alterada valida uma limpa
                 return False
+            if p.get("pokemon_language") and str(p["pokemon_language"]).lower() != (o.listing.language or "").lower():
+                return False                 # a cópia italiana do mesmo vendedor não valida a inglesa
             return cond == o.listing.condition and is_rev == bool(o.listing.foil)
 
         def _props(listing_dict) -> dict:
@@ -5265,6 +5266,11 @@ class Scanner:
         o.markup_pct = markup
         # Classificação tier (com base no padrão observado 2026-04-29 e refinado 2026-05-11)
         o.markup_tier, o.validation_status = classify_markup(markup)
+        if markup < LIVE_BELOW_SCAN and match.get("id") not in (None, o.listing.product_id):
+            # checkout nunca sai mais barato que o preço cru; OUTRO anúncio bem abaixo pode ser outra carta/condição
+            o.markup_tier, o.validation_status = f"LIVE {markup * 100:+.0f}% vs scan (outro anúncio)", "OUTRO_ANUNCIO"
+            o.validation_reason = (f"o preço conferido (R$ {live_brl:.2f}) é de outro anúncio do mesmo vendedor, bem abaixo "
+                                   f"do visto no scan (R$ {o.ct_price_brl:.2f}); confira se é a mesma carta")
 
         # Recalc margens com preço LIVE (per-blueprint, preço de checkout).
         # v2.12 (2026-06-06): custo real = live_brl × (1 + hub_fee_rate). Com
@@ -5490,6 +5496,9 @@ def print_top_opportunities(opps_by_net, validated: bool = True) -> None:
 
 VALIDATION_RESUME_MAX_AGE_H = 3   # validação gravada há mais que isso não é reaproveitada
 VALIDATION_PROGRESS_EVERY = 25    # blueprints entre linhas de progresso
+
+
+LIVE_BELOW_SCAN = -0.05           # abaixo disto, só o MESMO anúncio (id) vale como preço validado
 
 
 def classify_markup(markup: float):
