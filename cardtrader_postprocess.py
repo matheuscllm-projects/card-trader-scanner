@@ -378,6 +378,9 @@ def classify_decision(row, cfg: DecisionConfig, check_liquidity: bool = True):
     if alerta:
         return "REVISAR", (f"a descrição do vendedor contradiz a oferta ({alerta}): pode ser outra variante, condição ou "
                            f"idioma; margem {nm:.0%} só vale se a carta for a da referência")
+    versao = _text(row.get("alerta_versao"))
+    if versao:
+        return "REVISAR", f"{versao}: o preço pode ser de outra impressão da mesma carta; margem {nm:.0%}"
     # Dono: sem referencia COMPATIVEL (edicao+variante exatas) nao se recomenda compra.
     # Coluna ausente (XLSX de scanner antigo) = scanner nao certificou → nao confirmada.
     inf = row.get("ref_inferido")
@@ -492,6 +495,7 @@ COLUMN_ALIASES = {
     "ref_swap": ["ref_swap","Troca de Referência","Troca de Referencia"],
     "ref_inferido": ["ref_inferido","Acabamento Inferido (motivo)"],   # B1f: fonte principal velha trocada pelo tcgcsv
     "alerta_vendedor": ["alerta_vendedor","Alerta Descrição","Alerta Descricao"],
+    "alerta_versao": ["alerta_versao","Alerta Versão","Alerta Versao"],
     "variant_low_confidence": ["variant_low_confidence","Variante Baixa Confiança","Variante Baixa Confianca","low_confidence_variant"],
 }
 
@@ -1934,6 +1938,9 @@ def build_delivery_markdown(
         _al = _text(row.get("alerta_vendedor"))
         if _al and "descrição do vendedor" not in flag:
             flag = (flag + f" · descrição do vendedor: {_al}").strip(" ·")
+        _ve = _text(row.get("alerta_versao"))
+        if _ve and _ve not in flag:
+            flag = (flag + f" · {_ve}").strip(" ·")
         _sw = str(row.get("ref_swap") or "").strip()
         if _sw and _sw.lower() != "nan":
             flag = (flag + " · " + _sw).strip(" ·")

@@ -515,22 +515,70 @@ def resolve_candidates(cands: list, card_name, collector_number):
 # O índice tcgcsv casa set+número; número repetido entre cartas diferentes já precificou carta errada
 # (Palossand ex 057 × Pikachu ex 057/191; Exeggutor 012 × Hypno H12). Tipo de carta não identifica a carta.
 _NAME_TYPE_WORDS = frozenset({"ex", "gx", "v", "vmax", "vstar"})
+# Forma, dono e tipo se repetem em dezenas de cartas do mesmo set: ter só isso em comum NÃO prova que é a mesma carta
+# ("Team Rocket's Mewtwo ex" × "Team Rocket's Nidoking ex", "Dark Blastoise" × "Dark Charizard").
+_NAME_FORM_WORDS = frozenset({
+    "team", "rocket", "dark", "light", "mega", "m", "primal", "shining", "radiant", "galarian", "alolan", "hisuian",
+    "paldean", "ancient", "origin", "forme", "single", "rapid", "strike", "ultra", "lv", "lvx", "x", "star", "gold", "delta",
+    "species", "legend", "prime", "break", "tag", "basic", "special", "energy", "the", "of", "and"})
+
+
+def _ascii_lower(text) -> str:
+    t = unicodedata.normalize("NFKD", str(text or "").replace("\u2019", "'"))
+    return t.encode("ascii", "ignore").decode().lower()
 
 
 def _name_words(name) -> list:
-    t = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
-    words = _WORDS.findall(t.replace("'", ""))      # "Brock's"/"Misty's" não compartilham um "s" solto
+    words = _WORDS.findall(_ascii_lower(name).replace("'", ""))      # "Brock's"/"Misty's" não compartilham um "s" solto
     return [w for w in words if w not in _NAME_TYPE_WORDS] or words
 
 
+def _name_core(name) -> list:
+    """Palavras que identificam a carta: sem o dono ("Rocket's", "Brock's") nem a forma ("Dark", "Mega", "Alolan")."""
+    t = re.sub(r"\b[a-z.]+(?:'s|s')(?= )", " ", _ascii_lower(name))
+    return [w for w in _WORDS.findall(t.replace("'", "")) if w not in _NAME_TYPE_WORDS and w not in _NAME_FORM_WORDS]
+
+
 def names_conflict(offer_name, product_name) -> bool:
-    """True só quando os dois nomes são claramente de cartas DIFERENTES: nenhuma palavra em comum, nenhum contido
-    no outro e grafias distantes. Conservador: nome vazio/não latino ou grafia parecida = sem conflito."""
-    a, b = _name_words(offer_name), _name_words(product_name)
+    """True só quando os dois nomes são claramente de cartas DIFERENTES: nenhuma palavra em comum além de dono e forma, e
+    grafias distantes. Conservador: nome vazio/não latino, ou só de palavras genéricas = compara o nome inteiro."""
+    a, b = _name_core(offer_name), _name_core(product_name)
+    if not a or not b:
+        a, b = _name_words(offer_name), _name_words(product_name)
     if not a or not b or set(a) & set(b):
         return False
     ja, jb = "".join(a), "".join(b)
-    return not (ja in jb or jb in ja or difflib.SequenceMatcher(None, ja, jb).ratio() >= 0.7)
+    return ja != jb and difflib.SequenceMatcher(None, ja, jb).ratio() < 0.86     # 1 letra de diferença = grafia
+
+
+# ─── Revisão 2026-12-22: impressão especial (mesmo nº, preço muito diferente) ─
+# O blueprint da CardTrader diz a impressão em `version`; o produto do TCGplayer, no nome ("Pikachu (Staff)"). Só grafias
+# inequívocas; marca presente em UM dos lados = a referência pode ser de outra impressão. Só sinaliza (REVISAR).
+_PRINT_MARKERS = (
+    ("staff", r"\bstaff\b"), ("prerelease", r"\bpre-?\s?release\b"), ("stamp", r"\bstamp(?:ed)?\b"),
+    ("cosmos", r"\bcosmos\b"), ("cracked ice", r"\bcracked ice\b"), ("non-holo", r"\bnon[\s-]*holo\w*"),
+    ("jumbo", r"\b(?:jumbo|oversized?)\b"), ("league", r"\bleague\b"), ("winner", r"\bwinner\b"),
+    ("place", r"\b(?:1st|2nd|3rd|4th|first|second|third|fourth) place\b"), ("championship", r"\bchampionships?\b"),
+    ("theme deck", r"\b(?:theme deck|deck exclusive)s?\b"), ("shadowless", r"\bshadowless\b"),
+    ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b"), ("energy symbol", r"\benergy symbol\b"))
+_PRINT_MARKERS = tuple((k, re.compile(p)) for k, p in _PRINT_MARKERS)
+_BALL = re.compile(r"\b(poke|master|great|ultra|love|friend|quick|dusk|premier) ?ball\b")
+
+
+def print_markers(*texts) -> set:
+    t = " ".join(_ascii_lower(x) for x in texts)
+    return {k for k, p in _PRINT_MARKERS if p.search(t)} | {f"{m} ball" for m in _BALL.findall(t)}
+
+
+def print_mismatch_alert(offer_name, offer_version, product_name) -> str:
+    """Impressão especial declarada só de um lado (oferta × produto da referência); "" = nada a apontar."""
+    offer, ref = print_markers(offer_name, offer_version), print_markers(product_name)
+    out = []
+    if offer - ref:
+        out.append(f"a oferta é da versão especial {', '.join(sorted(offer - ref))} e a referência não")
+    if ref - offer:
+        out.append(f"a referência é da versão especial {', '.join(sorted(ref - offer))} e a oferta não")
+    return "; ".join(out)
 
 
 # ─── Revisão 2026-12-22: descrição livre do vendedor que contradiz a oferta ──

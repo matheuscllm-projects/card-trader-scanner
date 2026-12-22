@@ -93,13 +93,22 @@ def test_full_number_tie_break_also_checks_the_name():
     ("Farfetch'd", "Farfetchd"), ("Pokédex", "Pokedex"), ("Nidoran♀", "Nidoran F"), ("Flabébé", "Flabebe"),
     ("Basic Fire Energy", "Fire Energy"), ("Unown", "Unown [J]"), ("N", "N"), ("Ho-Oh LEGEND", "Ho-Oh (Top)"),
     ("Mewtwo EX", "M Mewtwo EX"), ("Meowstik", "Meowstic"), ("", "Pikachu"), ("ピカチュウ", "Pikachu"),
-    ("Mr. Mime", "Mr Mime"), ("Pikachu & Zekrom GX", "Pikachu & Zekrom GX (Alternate Art Secret)")])
+    ("Mr. Mime", "Mr Mime"), ("Rocket's Zapdos", "Rocket\u2019s Zapdos"), ("Dark Charizard", "Dark Charizard (4)"),
+    ("Professor's Research", "Professor's Research (Professor Oak)"), ("Boss's Orders", "Boss's Orders (Giovanni)"),
+    ("N's Zoroark ex", "N's Zoroark ex - 185/159"), ("Darkness Energy", "Basic Darkness Energy"), ("Dark Energy", "Energy"),
+    ("Rapid Strike Urshifu VMAX", "Urshifu VMAX (Rapid Strike)"), ("Team Rocket", "Team Rocket's Mewtwo"), ("Ho-Oh", "HoOh"),
+    ("M Rayquaza EX", "Mega Rayquaza EX"), ("Charizard LV.X", "Charizard"), ("Rocket's Sneasel ex", "Rocket's Sneasel ex"), ("Pikachu & Zekrom GX", "Pikachu & Zekrom GX (Alternate Art Secret)")])
 def test_same_card_with_different_spelling_is_never_a_conflict(ct, ref):
     assert cv.names_conflict(ct, ref) is False
 
 
 @pytest.mark.parametrize("ct,ref", [("Exeggutor", "Hypno"), ("Palossand ex", "Pikachu ex"), ("Mewtwo V", "Lugia V"),
-                                    ("Gardevoir GX", "Charizard GX"), ("Brock's Vulpix", "Misty's Seadra")])
+                                    ("Gardevoir GX", "Charizard GX"), ("Brock's Vulpix", "Misty's Seadra"),
+                                    # só dono, forma ou tipo em comum não faz a mesma carta
+                                    ("Team Rocket's Mewtwo ex", "Team Rocket's Nidoking ex"), ("Dark Blastoise", "Dark Charizard"),
+                                    ("Mega Lucario ex", "Mega Gardevoir ex"), ("Alolan Vulpix", "Alolan Exeggutor"),
+                                    ("Brock\u2019s Onix", "Brock's Geodude"), ("Uxie LV.X", "Mesprit LV.X"), ("Latias", "Latios"),
+                                    ("Basic Fire Energy", "Basic Water Energy"), ("Mew ex", "Mewtwo ex")])
 def test_different_cards_conflict_even_when_they_share_the_card_type(ct, ref):
     assert cv.names_conflict(ct, ref) is True
 
@@ -251,3 +260,78 @@ def test_set_with_cards_and_zero_offers_is_announced_in_the_delivery(tmp_path, m
     assert s.stats["sets_zero_ofertas"] == "svi"
     head = pp._set_outcome_header(s.stats)
     assert "0 ofertas" in head and "svi" in head
+
+
+# ───────── cópia suspeita × cópia limpa do mesmo vendedor ─────────
+def test_cheaper_suspicious_copy_does_not_hide_the_clean_one_of_the_same_seller():
+    s = _s()
+    bad, good = _raw("non holo"), _raw("17/115")
+    bad["id"], good["id"] = 1, 2
+    bad["price"]["cents"], good["price"]["cents"] = 10000, 34536
+    kept, _ = s._ingest_raw_listings([bad, good], BP)
+    assert sorted((l.product_id, l.description_flagged) for l in kept.values()) == [(1, True), (2, False)]
+    for wanted, live in ((good, 345.36), (bad, 100.0)):          # cada uma é conferida pela sua própria oferta
+        o = _opp()
+        o.finish, o.listing = cv.FIN_HOLO, s._parse_listing(wanted, BP)
+        s._enrich_validation(o, [bad, good])
+        assert o.live_price_brl == pytest.approx(live)
+
+
+def test_clean_offer_validated_only_by_a_suspicious_copy_carries_the_alert():
+    s = _s()
+    o = _opp()
+    o.finish, o.listing = cv.FIN_HOLO, s._parse_listing(_raw("17/115"), BP)
+    s._enrich_validation(o, [_raw("non holo")])
+    assert o.live_price_brl and "non holo" in o.seller_alert
+
+
+# ───────── impressão especial declarada só de um lado ─────────
+@pytest.mark.parametrize("name,version,product,hit", [
+    ("Pikachu", "", "Pikachu (Staff)", "staff"), ("Pikachu", "Prerelease", "Pikachu", "prerelease"),
+    ("Eevee", "Poké Ball Reverse Holo", "Eevee", "poke ball"), ("Eevee", "", "Eevee (Master Ball Pattern)", "master ball"),
+    ("Gengar", "Cosmos Holo", "Gengar", "cosmos"), ("Lusamine", "1st Place Pokemon League", "Lusamine", "league")])
+def test_special_print_on_one_side_only_is_flagged(name, version, product, hit):
+    assert hit in cv.print_mismatch_alert(name, version, product)
+
+
+@pytest.mark.parametrize("name,version,product", [
+    ("Pikachu", "", "Pikachu"), ("Pikachu ex", "Special Illustration Rare | 161/131", "Pikachu ex - 161/131"), ("X", None, ""),
+    ("Eevee", "Master Ball", "Eevee (Master Ball Pattern)"), ("Pikachu", "Staff | Prerelease", "Pikachu (Prerelease) [Staff]"),
+    ("Poké Ball", "", "Poke Ball"), ("Master Ball", "", "Master Ball (Ace Spec)"), ("Charizard", "Holo Rare", "Charizard (Secret)")])
+def test_ordinary_version_text_is_not_flagged(name, version, product):
+    assert cv.print_mismatch_alert(name, version, product) == ""
+
+
+def test_staff_reference_never_turns_a_regular_offer_into_compra(tmp_path):
+    s = _s()
+    s.threshold, s.keep_all_priced, s.chase_only = 0.30, True, False
+    s.stats.update(tcg_price_found=0, opportunities_found=0, priced_below_threshold=0)
+    l = s._parse_listing(_raw("17/115"), BP)
+    def build(product):
+        prov = _real_provider("uf", 1398, "EX Unseen Forces", "2005-08-01T00:00:00",
+                              [{"pid": 1, "name": product, "number": "17/115", "rarity": "Holo Rare", "prices": [["Holofoil", 979.82]]}])
+        o = s._build_opportunity(l, prov.market_price_usd(l.card_name, "uf", l.collector_number, rarity=l.rarity), prov)
+        s._enrich_validation(o, [_raw("17/115")])
+        df = pp.enrich_df(pd.DataFrame([_xlsx_rows(tmp_path, [o])[2][0]]))
+        df["ref_age_dias"] = 1.0
+        return pp.classify_decision(df.iloc[0], pp.DecisionConfig(), check_liquidity=False)
+    assert build("Typhlosion")[0] == "COMPRA"
+    dec, why = build("Typhlosion (Staff)")
+    assert dec == "REVISAR" and "staff" in why
+
+
+# ───────── recuperação de run interrompido ─────────
+def test_recovery_keeps_inferred_and_alerts_so_the_row_is_not_promoted(tmp_path):
+    from dataclasses import asdict
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import recover_from_checkpoint as rec
+    o = _opp()
+    o.ref_compatible, o.ref_inferred, o.ref_swap = True, "só tem a impressão holo", "trocada"
+    o.seller_alert, o.version_alert, o.edition = "lp", "a oferta é da versão especial staff", cv.ED_NONE
+    back = rec._reconstruct_opportunity(json.loads(json.dumps(asdict(o))))
+    assert asdict(back) == asdict(o)
+    assert _xlsx_rows(tmp_path, [back])[2][0]["Ref Compatível"] == "Inferido"      # antes: "Sim" (liberada para COMPRA)
+
+
+def test_priority_list_has_only_cardtrader_codes_with_a_reference():
+    assert [c for c in sc.PRIORITY_SET_CODES if c not in sc.CT_SET_TO_TCGCSV_GROUP_IDS] == []

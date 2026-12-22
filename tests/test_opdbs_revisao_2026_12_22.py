@@ -130,3 +130,20 @@ def test_one_failing_expansion_does_not_kill_the_run_and_is_reported(mod, monkey
     md = (tmp_path / "s.md").read_text(encoding="utf-8")
     assert code == 23 and "NÃO avaliada(s) por falha operacional: a1" in md
     assert "Carta 5" in md and "PARCIAL" not in md
+
+
+@MODS
+def test_two_foil_kinds_without_a_hint_are_not_chosen_alphabetically(mod):
+    assert mod.pick_subtype(None, {"Foil": 40.0, "Holofoil": 5.0}) is None
+    idx = {1: {"name": "Carta 1", "url": "u", "prices": {"Foil": 40.0, "Holofoil": 5.0}, "lows": {}}}
+    rows, _, semref = mod.build_rows(EXP, [_bp(1)], {1: [_offer(2500)]}, idx, RATES, 10.0)
+    assert rows == [] and "mais de um acabamento" in semref[0]["motivo"]
+
+
+@MODS
+@pytest.mark.parametrize("ref_number,matches", [("X-001", 1), ("001", 1), ("Y-001", 0)])
+def test_secondary_join_never_crosses_set_prefixes(mod, ref_number, matches):
+    idx = {9: {"name": "Carta 1", "url": "u", "number": ref_number, "prices": {"Foil": 100.0}, "lows": {}}}
+    bp = dict(_bp(1), tcg_player_id=None)
+    rows, _, _ = mod.build_rows(EXP, [bp], {1: [_offer(30000)]}, idx, RATES, 10.0, sec_index=mod.build_secondary_index(idx))
+    assert len(rows) == matches

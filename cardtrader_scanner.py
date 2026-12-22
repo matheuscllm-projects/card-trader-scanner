@@ -1044,13 +1044,16 @@ class Listing:
     reverse_unknown: bool = False
     signed_or_altered: bool = False   # properties_hash.signed/altered: preço não comparável ao da carta limpa
     seller_description: str = ""      # texto livre do vendedor (só para o alerta de contradição)
+    description_flagged: bool = False  # a descrição contradiz a oferta: não disputa "menor preço" com a cópia limpa
+    version: str = ""                 # blueprint.version (impressão: Staff, Prerelease, Master Ball...)
 
     @property
     def uid(self) -> str:
         """Identificador único p/ dedup: carta + seller + condição + edição + reverse
-        (1st/Unlimited e reverse/normal do mesmo vendedor NÃO se fundem)."""
+        (1st/Unlimited e reverse/normal do mesmo vendedor NÃO se fundem; nem a cópia com descrição que
+        contradiz a oferta com a cópia limpa, senão a suspeita mais barata esconderia a boa)."""
         return ct_variants.offer_uid(self.blueprint_id, self.seller_username, self.condition,
-                                     self.first_edition, bool(self.foil))
+                                     self.first_edition, bool(self.foil)) + (":desc" if self.description_flagged else "")
 
 
 @dataclass
@@ -1152,6 +1155,7 @@ class Opportunity:
     ref_data_label: str = ""
     ref_inferred: str = ""   # B1g: acabamento INFERIDO da referência (motivo); "" = declarado pela CardTrader
     seller_alert: str = ""   # trechos da descrição do vendedor que contradizem a oferta ("" = nenhum)
+    version_alert: str = ""  # impressão especial declarada só na oferta ou só na referência ("" = nenhuma)
     ref_swap: str = ""   # B1f: referência da fonte principal (velha) trocada pela do tcgcsv (mais nova)
 
 
@@ -1542,6 +1546,7 @@ class PricingProvider(ABC):
         self.last_offer_variant, self.last_divided, self.last_era_missing = None, False, False
         self.last_ref_data_at = None
         self.last_ref_inferred = ""
+        self.last_product_name = ""     # nome do produto/carta da referência (impressão especial vem no nome)
 
     def _set_ref(self, m, prices: dict, offer: tuple, era_missing: bool,
                  rarity: Optional[str] = None, inferred: Optional[str] = None) -> None:
@@ -2150,6 +2155,7 @@ class PokemonTcgIoProvider(PricingProvider):
             card_to_cache = {**card, "_variant_used": m.key}   # não muta o dict da memória de busca
         except (TypeError, AttributeError):
             card_to_cache = card
+        self.last_product_name = card.get("name") or ""
         self.cache.set_price(cache_key, market, low, mid, card_to_cache)
         self.last_price_fetched_at = now_iso()
         return market
@@ -2607,6 +2613,7 @@ class TcgCsvFallbackProvider(PricingProvider):
                                      set_released=rel, set_code=set_code, group_name=chosen.get("gname"))
         m, hd, offer = om.match, om.hd, om.offer
         self._set_ref(m, variants, offer, hd.era_missing, rarity, inferred=om.inferred)
+        self.last_product_name = chosen.get("name") or ""
         pid = chosen["pid"]
         if m.status != ct_variants.OK:
             self.last_tcg_url = f"https://www.tcgplayer.com/product/{pid}"
@@ -2668,6 +2675,7 @@ class TcgCsvFallbackProvider(PricingProvider):
                                      set_released=rel, set_code=set_code, group_name=gname)
         m, hd, offer = om.match, om.hd, om.offer
         self._set_ref(m, variants, offer, hd.era_missing, rarity, inferred=om.inferred)
+        self.last_product_name = prod_name or ""
         self.last_ref_data_at = self._dump_at()
         self.last_price_source = "tcgcsv"
         self.last_price_fetched_at = getattr(self, "_fetched_at", {}).get(set_code)
@@ -3278,6 +3286,7 @@ class CheckpointWriter:
             "real_margin_pct": o.real_margin_pct,
             "real_net_margin_pct": o.real_net_margin_pct,
             "real_lucro_brl": o.real_lucro_brl,
+            "seller_alert": o.seller_alert,
         })
 
     def write_validation_complete(self) -> None:
@@ -3654,6 +3663,8 @@ class Scanner:
             reverse_unknown="pokemon_reverse" not in props,
             signed_or_altered=to_bool(props.get("signed")) or to_bool(props.get("altered")),
             seller_description=str(raw.get("description") or "")[:300],
+            description_flagged=self._description_flagged(raw, props),
+            version=str(bp.get("version") or ""),
             cardtrader_url=f"https://www.cardtrader.com/cards/{raw['blueprint_id']}",
             # 2026-05-16: Schema CT blueprint tem rarity em fixed_properties.pokemon_rarity,
             # NÃO no campo `rarity` raiz (verificado via inspect do bp[0] de sfa).
@@ -3667,6 +3678,13 @@ class Scanner:
                 or ""
             ).strip(),
         )
+
+    def _description_flagged(self, raw: dict, props: dict) -> bool:
+        """A descrição contradiz a oferta? Antes de haver referência o acabamento é o do rótulo (reverse ou não)."""
+        rev = any(to_bool(props.get(k)) for k in ("pokemon_reverse", "mtg_foil", "foil"))
+        return bool(ct_variants.seller_description_alert(
+            raw.get("description"), ct_variants.FIN_REVERSE if rev else ct_variants.FIN_HOLO,
+            to_bool(props.get("first_edition")), english=self.language.lower() == LANGUAGE_FILTER))
 
     def _inferred_note(self, l: "Listing", source_provider) -> str:
         """Texto de acabamento INFERIDO: o da fonte + (B1o) `pokemon_reverse` ausente no payload — a oferta segue, mas
@@ -4631,6 +4649,8 @@ class Scanner:
             finish=finish,
             seller_alert=ct_variants.seller_description_alert(l.seller_description, finish, l.first_edition,
                                                               english=self.language.lower() == LANGUAGE_FILTER),
+            version_alert=ct_variants.print_mismatch_alert(
+                l.card_name, l.version, self._pa(source_provider, "last_product_name", str, "")),
             ref_compatible=self._pa(source_provider, "last_ref_exact", bool, False),
             ref_inferred=self._inferred_note(l, source_provider),
             ref_data_at=ref_data_at, ref_data_label=ref_label,
@@ -5200,6 +5220,16 @@ class Scanner:
             o.validation_reason = ("endpoint per-blueprint não traz `first_edition`: a edição "
                                    "da oferta não pôde ser confirmada (não validada por oferta de outra edição)")
             return
+        # cópia suspeita ("non holo", LP...) e cópia limpa do mesmo vendedor são ofertas diferentes: cada uma é
+        # conferida pela sua. Se só restou a do outro tipo, vale o preço dela, mas a linha leva o alerta (REVISAR).
+        same_kind = [l for l in seller_matches
+                     if self._description_flagged(l, _props(l)) == o.listing.description_flagged]
+        if same_kind:
+            seller_matches = same_kind
+        elif seller_matches and not o.seller_alert:
+            o.seller_alert = "; ".join(filter(None, dict.fromkeys(ct_variants.seller_description_alert(
+                l.get("description"), o.finish or "", bool(o.listing.first_edition),
+                english=self.language.lower() == LANGUAGE_FILTER) for l in seller_matches)))
         priced = [(listing_live_price(l), l) for l in seller_matches]
         valid = [(p, l) for p, l in priced if p is not None]
         if seller_matches and not valid:
@@ -5545,6 +5575,7 @@ def apply_validation_record(o: "Opportunity", rec: dict,
     o.real_margin_pct = rec.get("real_margin_pct")
     o.real_net_margin_pct = rec.get("real_net_margin_pct")
     o.real_lucro_brl = rec.get("real_lucro_brl")
+    o.seller_alert = o.seller_alert or rec.get("seller_alert") or ""
 
 
 def apply_validation_filters(opps: list[Opportunity], min_net_margin: float):
@@ -5635,7 +5666,7 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
         # usa só Hub + frete -> sempre PARCIAL, com a lista dos custos não informados.
         "Data Ref.", "Rótulo Data Ref.", "Líquida", "Custos Não Informados",
         "Troca de Referência", "Acabamento Inferido (motivo)",
-        "Alerta Descrição",
+        "Alerta Descrição", "Alerta Versão",
     ]
     ws.append(headers)
 
@@ -5693,7 +5724,7 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
             opp.ref_data_at or "", opp.ref_data_label or "",
             *_liquid_label(opp, hub_fee_rate),
             opp.ref_swap or "", opp.ref_inferred or "",
-            opp.seller_alert or "",
+            opp.seller_alert or "", opp.version_alert or "",
         ])
 
     # ─── Formatação ───
@@ -6015,9 +6046,7 @@ PRIORITY_SET_CODES = [
     "sfa", "scr", "par", "paf", "tef", "twm", "ssp", "dri", "blk", "jtg", "asc",
     # Restante do G1 do skill /scan (Mega Evolution + SV): faltavam aqui e o --skip-backcatalog os descartava
     "cri", "por", "pfl", "meg", "wht", "pre", "mew", "obf", "pal", "svi",
-    # Scarlet & Violet (config.yaml) — sv1..sv10 + meio-sets
-    "sv1", "sv2", "sv3", "sv3pt5", "sv4", "sv4pt5", "sv5", "sv6", "sv6pt5",
-    "sv7", "sv8", "sv8pt5", "sv9", "sv10", "zsv10pt5", "me2pt5",
+    # Códigos da pokemontcg.io (sv1…sv10) NÃO entram: na CardTrader não existem ou são sets japoneses (sem referência)
 ]
 
 

@@ -261,7 +261,7 @@ def load_tcg_index(cache_hours: float = 20.0, log=print) -> dict:
 
 def pick_subtype(version: str | None, prices: dict) -> tuple[str, float] | None:
     """Escolhe o subtipo TCGplayer coerente com a versão do blueprint CT.
-    1 subtipo → ele; 'foil' na versão → Foil/Holofoil; senão Normal; senão o 1º.
+    1 subtipo → ele; 'foil' na versão → Foil/Holofoil; senão Normal. Vários e nenhum deles certo → None.
     Sem market price NO SUBTIPO CERTO → None (nunca o preço de outro acabamento)."""
     avail = {k: v for k, v in (prices or {}).items() if v is not None}
     if not avail:
@@ -275,8 +275,7 @@ def pick_subtype(version: str | None, prices: dict) -> tuple[str, float] | None:
                 return (k, avail[k]) if k in avail else None
     if "Normal" in prices:
         return ("Normal", avail["Normal"]) if "Normal" in avail else None
-    key = sorted(avail)[0]
-    return key, avail[key]
+    return None                         # ex.: Foil + Holofoil sem a versão dizer qual: não se escolhe por ordem alfabética
 
 
 # ───────────────────────── linha / classificação ─────────────────────────
@@ -290,6 +289,12 @@ def _num_tail(s: str) -> str:
     s = (s or "").strip().upper()
     tail = s.split("-")[-1] if s else ""
     return tail.lstrip("0") or tail
+
+
+def _prefix_conflict(a: str, b: str) -> bool:
+    """Os dois números trazem prefixo de set ("OP01-064") e os prefixos são diferentes?"""
+    pa, pb = ((s or "").strip().upper().rpartition("-")[0] for s in (a, b))
+    return bool(pa and pb and pa != pb)
 
 
 def is_single(bp: dict) -> bool:
@@ -392,6 +397,8 @@ def build_rows(expansion: dict, blueprints: list[dict], offers_by_bp: dict,
             # versão (evita casar variante errada — Gold/Alt Art nunca entram aqui)
             num = (bp.get("fixed_properties") or {}).get("collector_number") or ""
             cands = sec_index.get((_norm_name(bp.get("name")), _num_tail(num))) or set()
+            # prefixo de set declarado nos DOIS lados tem de ser o mesmo (OP01-001 nunca casa com ST01-001)
+            cands = {c for c in cands if not _prefix_conflict(num, tcg_index[c].get("number"))}
             amb = len(cands)
             if amb == 1:
                 product = tcg_index[next(iter(cands))]
@@ -405,6 +412,8 @@ def build_rows(expansion: dict, blueprints: list[dict], offers_by_bp: dict,
                 motivo = "tcg_player_id vazio no blueprint CT"
             elif product is None:
                 motivo = "productId fora do índice tcgcsv"
+            elif sum(v is not None for v in product["prices"].values()) > 1:
+                motivo = "mais de um acabamento na referência e a versão da oferta não diz qual"
             else:
                 motivo = "produto tcgcsv sem market price"
             if amb > 1:

@@ -187,6 +187,10 @@ def _reconstruct_opportunity(d: dict) -> Opportunity:
         rarity=listing_d.get("rarity", ""),
         first_edition=bool(listing_d.get("first_edition", False)),
         first_edition_known=bool(listing_d.get("first_edition_known", False)),
+        reverse_unknown=bool(listing_d.get("reverse_unknown", False)),
+        seller_description=listing_d.get("seller_description", "") or "",
+        description_flagged=bool(listing_d.get("description_flagged", False)),
+        version=listing_d.get("version", "") or "",
     )
     return Opportunity(
         listing=listing,
@@ -235,6 +239,10 @@ def _reconstruct_opportunity(d: dict) -> Opportunity:
         ref_compatible=bool(d.get("ref_compatible", False)),
         validation_reason=d.get("validation_reason", "") or "",
         seller_alert=d.get("seller_alert", "") or "",
+        version_alert=d.get("version_alert", "") or "",
+        # sem estes dois o recovery promovia linha "Inferido" (só REVISAR) a "Sim" (liberada para COMPRA)
+        ref_inferred=d.get("ref_inferred", "") or "",
+        ref_swap=d.get("ref_swap", "") or "",
     )
 
 
