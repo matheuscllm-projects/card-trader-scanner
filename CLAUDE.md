@@ -761,6 +761,12 @@ Se um dia você quiser dar ainda mais tempo a todas, o `--per-set-timeout 25`
 
   Nos códigos 20-23 o XLSX bruto só é aproveitado se foi gravado durante o run atual (um arquivo de run anterior
   nunca é reaproveitado). Sem saída 0 silenciosa: o launcher termina com o código do scanner quando ele não é 0.
+- **Set pedido que não existe na CardTrader (2026-12-22):** todos inexistentes → código 2, nada escrito; alguns →
+  "NÃO avaliados" (`codigo_inexistente_na_cardtrader`) e código 23. Set com 0 ofertas devolvidas sai avisado.
+- **Alerta Descrição (2026-12-22):** descrição do vendedor que contradiz a oferta ("non holo", "LP", "japanese"…) →
+  REVISAR. Assinada/alterada nunca entra. Nome da oferta ≠ nome do produto da referência → "Sem Ref Compatível".
+- **Alerta Versão / OUTRO_ANUNCIO (2026-12-22):** impressão especial (Staff, Prerelease, Master Ball…) declarada só de um
+  lado → REVISAR. Preço conferido em OUTRO anúncio do vendedor, >5% abaixo do scan → `OUTRO_ANUNCIO`, REVISAR.
 - **Cabeçalho da entrega:** o postprocess imprime, a partir das abas de desfecho do scanner, uma linha por tipo:
   "⚠ N set(s) NÃO avaliados por falha operacional: … — tentar de novo" (a ausência de deals neles não significa
   nada), "N set(s) sem cobertura: …" e "N set(s) pulados pela skip-list (decisão registrada, não avaliados neste
@@ -803,6 +809,9 @@ Se um dia você quiser dar ainda mais tempo a todas, o `--per-set-timeout 25`
   **match único obrigatório e só blueprint SEM versão** (variante Gold/Alt Art
   nunca entra) — rotulado por linha na coluna `join` do CSV. O que sobrar fica
   **FORA com contagem explícita** — nunca fuzzy por nome, nunca preço inventado.
+- **Conferência de checkout (2026-12-22; vale também no op_scanner):** toda linha que passa no corte é refeita com
+  o preço por carta (checkout); sem conferência (erro, oferta sumiu) → REVISAR. `--no-checkout` desliga. Expansão
+  com falha de API sai "NÃO avaliada" e o processo termina com código 23.
 - **Convenções:** a **margem sobre a VENDA** `(TCG_BRL − CT_BRL)/TCG_BRL` decide
   o corte (`--threshold` 0.30); o **ROI** `(TCG_BRL − CT_BRL)/CT_BRL` é só
   informativo (coluna "ROI aquisição %", não filtra nem ordena). Ct ou tcg ≤ 0
@@ -911,8 +920,8 @@ Se um dia você quiser dar ainda mais tempo a todas, o `--per-set-timeout 25`
 python -m pytest              # Windows: .venv\Scripts\python.exe -m pytest
 ```
 
-- **281 testes** coletados (verificado com `python -m pytest -q` em
-  2026-07-18, após `pip install -r requirements.txt`: 281 passed).
+- **1456 testes** coletados (`python -m pytest -q` em 2026-12-22 no Linux: 1408 passed,
+  48 skipped — os pulados dependem de PowerShell/Windows).
 - O `pytest.ini` escopa a coleta a `testpaths=tests` **de propósito**: os
   `scripts/test_*.py` são run-scripts standalone (testes operacionais rodados à
   mão), deliberadamente fora da suíte do pytest.
@@ -934,7 +943,7 @@ tcgcsv_productid.py         resolver offline de productId TCGplayer (pro join DH
 config.yaml                 configuração
 CHANGELOG.md                histórico narrativo completo (desde 2026-04-29)
 pytest.ini                  escopo da suíte (testpaths=tests)
-tests/                      a suíte do pytest (281 testes)
+tests/                      a suíte do pytest (1456 testes)
 scripts/                    utilitários operacionais: recover_from_checkpoint.py, checkpoint_to_partial.py,
                             peek_deals.py, launchers .ps1 do PC do operador, e run-scripts test_*.py (fora do pytest)
 diagnose_*.py (raiz)        scripts de diagnóstico pontual (jtg, no_deals, pricing)

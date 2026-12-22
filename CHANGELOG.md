@@ -4,6 +4,36 @@ Mudanças cumulativas do `cardtrader_scanner.py` + `cardtrader_postprocess.py`.
 Sob git desde 2026-05-13 (`matheus-tcg/card-trader-scanner`); CHANGELOG
 mantido como narrativa adicional além dos commits.
 
+## 2026-12-22 — Revisão: falsos positivos, sets modernos esquecidos e falhas silenciosas
+
+**Pokémon**
+- **Assinada/alterada** nunca entra (nem valida a carta limpa do mesmo vendedor) — a regra já valia em op/dbs.
+- **Nome × referência (tcgcsv):** o casamento era só por set+número; nome claramente de outra carta → "Sem Ref
+  Compatível" com o motivo, nunca margem (classe dos incidentes Palossand ex × Pikachu ex e Exeggutor × Hypno).
+- **Descrição do vendedor:** texto que contradiz a oferta ("non holo", "LP", "japanese"…) → coluna `Alerta Descrição`
+  e REVISAR (caso real: Typhlosion uf 017 "non holo" contra a referência holo de US$ 979,82).
+- **`--skip-backcatalog`** descartava 10 dos 21 sets modernos (cri, por, pfl, meg, wht, pre, mew, obf, pal, svi); o
+  `config.yaml` trazia códigos da pokemontcg.io (nenhum com referência na CardTrader) → agora o G1 do `/scan`.
+- **`--sets` inexistente:** todos inexistentes → código 2, sem planilha; alguns → "NÃO avaliados" na entrega e código 23
+  (antes: código 0). Set em que a CardTrader devolve 0 ofertas é avisado no cabeçalho.
+- `Retry-After` não inteiro num 429 não derruba mais o set.
+- **Cópia suspeita × limpa:** a cópia "non holo"/LP mais barata não esconde mais a cópia boa do mesmo vendedor; cada uma é
+  conferida pelo seu próprio anúncio.
+- **Impressão especial** (Staff, Prerelease, Poké/Master Ball, exclusivas…) declarada só na oferta ou só na referência →
+  coluna `Alerta Versão` e REVISAR. Com vários produtos no mesmo número, a `version` da CardTrader escolhe o produto.
+- **Conferência de preço:** cópia em outro idioma nunca valida a inglesa; outro anúncio do vendedor mais de 5% abaixo do
+  preço do scan → status `OUTRO_ANUNCIO` (REVISAR), antes `VALIDATED_REAL`.
+- **Recuperação de run interrompido** perdia "Inferido" e a linha voltava como "Sim" (liberada para COMPRA).
+
+**One Piece / Dragon Ball**
+- Linhas que passam no corte são refeitas com o **preço de checkout** (por carta); sem conferência → REVISAR.
+  `--no-checkout` desliga.
+- Acabamento sem market price não usa mais o preço do outro acabamento (Normal sem preço × Foil US$ 40).
+- Oferta com preço 0/ausente não esconde a oferta válida; alterada nunca entra.
+- Vários acabamentos e nenhuma indicação de qual → sem referência (antes: o primeiro em ordem alfabética). O casamento por
+  nome + número não cruza prefixos de set (OP01-001 × ST01-001).
+- Expansão com falha de API não derruba o run: sai "NÃO avaliada" na entrega e o processo termina com 23.
+
 ## 2026-10-03 — v2.29: `--language` no scanner + `--ratio-column`/`--min-ratio` no postprocess (scan de ofertas em chinês)
 
 - `cardtrader_postprocess.py --min-ref-usd` (default 10): no corte `--min-ratio`, o piso de US$10 vale para a **referência inglesa** (eBay/TCG), não para a oferta. O scan de idioma deve coletar com `--min-price-usd 0`.

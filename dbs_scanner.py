@@ -56,6 +56,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -72,6 +73,8 @@ FX_URL = "https://open.er-api.com/v6/latest/USD"
 JUNK_RATIO = 0.5                   # oferta < 50% da ref = possível lixo/scam (padrão da frota)
 VOLATILE_REF_RATIO = 2.0           # market vs menor anúncio atual divergindo >2× (qualquer direção)
                                    # = referência volátil/fina → COMPRA vira REVISAR (sinal-only)
+EXIT_SET_FAILURE = 23              # mesma convenção do cardtrader_scanner.py: expansão(ões) NÃO avaliada(s)
+CHECKOUT_MAX_FAILS = 3             # falhas seguidas na conferência de checkout → para de insistir no run
 CT_CALL_SLEEP = 0.5                # gentileza com a API do CT
 
 REPO_DIR = Path(__file__).resolve().parent
@@ -161,19 +164,26 @@ def fetch_offers(exp_id: int, headers: dict) -> dict:
     return {int(k): v for k, v in raw.items()}
 
 
+def fetch_blueprint_offers(bp_id: int, headers: dict) -> list[dict]:
+    """Ofertas de UMA carta: este endpoint devolve o preço de CHECKOUT (o por expansão devolve o preço cru)."""
+    time.sleep(CT_CALL_SLEEP)
+    raw = http_json(f"{CT_API}/marketplace/products?blueprint_id={bp_id}", headers)
+    return [o for sub in raw.values() for o in sub] if isinstance(raw, dict) else list(raw or [])
+
+
 # ───────────────────── filtros de oferta (puros/testáveis) ─────────────────────
 
 _EN_OK = {"", "en", "english"}
 
 
 def offer_ok(offer: dict) -> bool:
-    """NM EXATO + não-graded + não-assinada + idioma EN (ou ausente) + qty > 0."""
+    """NM EXATO + não-graded + não-assinada/alterada + idioma EN (ou ausente) + qty > 0."""
     props = offer.get("properties_hash") or {}
     if props.get("condition") != "Near Mint":
         return False
     if offer.get("graded") or props.get("graded"):
         return False
-    if props.get("signed"):
+    if props.get("signed") or props.get("altered"):
         return False
     for key, val in props.items():
         if "language" in str(key).lower():
@@ -190,7 +200,10 @@ def cheapest_offer_brl(offers: list[dict], rates: dict) -> tuple[float, int, int
         if not offer_ok(o):
             continue
         price = o.get("price") or {}
-        brl = to_brl(int(price.get("cents") or 0), price.get("currency"), rates)
+        cents = int(price.get("cents") or 0)
+        if cents <= 0 and any(int((x.get("price") or {}).get("cents") or 0) > 0 for x in offers if offer_ok(x)):
+            continue                    # oferta sem preço não pode "ganhar" (R$ 0) e esconder a válida
+        brl = to_brl(cents, price.get("currency"), rates)
         if brl is None:
             skipped_fx += 1
             continue
@@ -237,8 +250,10 @@ def load_tcg_index(cache_hours: float = 20.0, log=print) -> dict:
                 if pid not in index:
                     continue
                 sub = r.get("subTypeName") or "?"
-                if r.get("marketPrice") is not None:
-                    index[pid]["prices"][sub] = float(r["marketPrice"])
+                # subtipo sem market fica registrado como None: a impressão EXISTE, só não tem preço
+                mkt = r.get("marketPrice")
+                if mkt is not None or sub not in index[pid]["prices"]:
+                    index[pid]["prices"][sub] = float(mkt) if mkt is not None else None
                 if r.get("lowPrice") is not None:
                     index[pid]["lows"][sub] = float(r["lowPrice"])
     return index
@@ -246,22 +261,21 @@ def load_tcg_index(cache_hours: float = 20.0, log=print) -> dict:
 
 def pick_subtype(version: str | None, prices: dict) -> tuple[str, float] | None:
     """Escolhe o subtipo TCGplayer coerente com a versão do blueprint CT.
-    1 subtipo → ele; 'foil' na versão → Foil/Holofoil; senão Normal; senão o 1º.
-    Sem nenhum market price → None (nunca inventa)."""
+    1 subtipo → ele; 'foil' na versão → Foil/Holofoil; senão Normal. Vários e nenhum deles certo → None.
+    Sem market price NO SUBTIPO CERTO → None (nunca o preço de outro acabamento)."""
     avail = {k: v for k, v in (prices or {}).items() if v is not None}
     if not avail:
         return None
-    if len(avail) == 1:
+    if len(prices) == 1:
         return next(iter(avail.items()))
-    ver = (version or "").lower()
+    ver = re.sub(r"non[\s-]*(?:holo)?foil", "", (version or "").lower())
     if "foil" in ver:
         for k in ("Foil", "Holofoil"):
-            if k in avail:
-                return k, avail[k]
-    if "Normal" in avail:
-        return "Normal", avail["Normal"]
-    key = sorted(avail)[0]
-    return key, avail[key]
+            if k in prices:
+                return (k, avail[k]) if k in avail else None
+    if "Normal" in prices:
+        return ("Normal", avail["Normal"]) if "Normal" in avail else None
+    return None                         # ex.: Foil + Holofoil sem a versão dizer qual: não se escolhe por ordem alfabética
 
 
 # ───────────────────────── linha / classificação ─────────────────────────
@@ -275,6 +289,12 @@ def _num_tail(s: str) -> str:
     s = (s or "").strip().upper()
     tail = s.split("-")[-1] if s else ""
     return tail.lstrip("0") or tail
+
+
+def _prefix_conflict(a: str, b: str) -> bool:
+    """Os dois números trazem prefixo de set ("OP01-064") e os prefixos são diferentes?"""
+    pa, pb = ((s or "").strip().upper().rpartition("-")[0] for s in (a, b))
+    return bool(pa and pb and pa != pb)
 
 
 def is_single(bp: dict) -> bool:
@@ -377,6 +397,8 @@ def build_rows(expansion: dict, blueprints: list[dict], offers_by_bp: dict,
             # versão (evita casar variante errada — Gold/Alt Art nunca entram aqui)
             num = (bp.get("fixed_properties") or {}).get("collector_number") or ""
             cands = sec_index.get((_norm_name(bp.get("name")), _num_tail(num))) or set()
+            # prefixo de set declarado nos DOIS lados tem de ser o mesmo (OP01-001 nunca casa com ST01-001)
+            cands = {c for c in cands if not _prefix_conflict(num, tcg_index[c].get("number"))}
             amb = len(cands)
             if amb == 1:
                 product = tcg_index[next(iter(cands))]
@@ -390,6 +412,8 @@ def build_rows(expansion: dict, blueprints: list[dict], offers_by_bp: dict,
                 motivo = "tcg_player_id vazio no blueprint CT"
             elif product is None:
                 motivo = "productId fora do índice tcgcsv"
+            elif sum(v is not None for v in product["prices"].values()) > 1:
+                motivo = "mais de um acabamento na referência e a versão da oferta não diz qual"
             else:
                 motivo = "produto tcgcsv sem market price"
             if amb > 1:
@@ -416,6 +440,7 @@ def build_rows(expansion: dict, blueprints: list[dict], offers_by_bp: dict,
             "carta": carta_label(bp),
             "set": expansion.get("name", ""),
             "raridade": (bp.get("fixed_properties") or {}).get("dragonball_rarity") or "—",
+            "bp_id": int(bp["id"]), "preco_ct": "scan",
             "ct_brl": ct_brl, "tcg_usd": tcg_usd, "tcg_brl": tcg_brl,
             "tcg_low_usd": tcg_low, "ref_volatil": ref_volatile(tcg_usd, tcg_low),
             "dif_brl": tcg_brl - ct_brl, "margem": margin, "roi": roi,
@@ -424,6 +449,35 @@ def build_rows(expansion: dict, blueprints: list[dict], offers_by_bp: dict,
             "tcg_url": product["url"],
         })
     return rows, stats, semref
+
+
+def confirm_checkout(rows: list[dict], rates: dict, threshold: float, fetch, stats: dict) -> None:
+    """Refaz, com o preço de CHECKOUT (por carta), a conta das linhas que passariam no corte. O preço por expansão é
+    cru: no Pokémon o checkout saiu ~17,6% acima dele. Não confirmou (erro, oferta sumiu) → `checkout_alerta`
+    e a linha vai a REVISAR; nunca some. `fetch(bp_id)` = ofertas da carta (injetável nos testes)."""
+    for r in rows:
+        if r["margem"] < threshold:
+            continue
+        if stats.get("_falhas_seguidas", 0) >= CHECKOUT_MAX_FAILS:
+            r["checkout_alerta"] = "preço de checkout não conferido (API da CardTrader falhando neste run)"
+            stats["checkout_nao_conferido"] = stats.get("checkout_nao_conferido", 0) + 1
+            continue
+        try:
+            best = cheapest_offer_brl(fetch(r["bp_id"]), rates)
+            stats["_falhas_seguidas"] = 0
+        except Exception as exc:  # noqa: BLE001 — falha de rede/API: rotulada na linha, nunca silenciosa
+            stats["_falhas_seguidas"] = stats.get("_falhas_seguidas", 0) + 1
+            r["checkout_alerta"] = f"preço de checkout não conferido ({type(exc).__name__})"
+            stats["checkout_nao_conferido"] = stats.get("checkout_nao_conferido", 0) + 1
+            continue
+        margin, roi = margem_venda_roi(best[0], r["tcg_brl"]) if best else (None, None)
+        if margin is None:
+            r["checkout_alerta"] = "oferta não encontrada na conferência de checkout (pode ter sido vendida)"
+            stats["checkout_nao_conferido"] = stats.get("checkout_nao_conferido", 0) + 1
+            continue
+        r.update(ct_scan_brl=r["ct_brl"], ct_brl=best[0], qtd=best[1], ofertas_nm=best[2],
+                 margem=margin, roi=roi, dif_brl=r["tcg_brl"] - best[0], preco_ct="checkout")
+        stats["checkout_conferido"] = stats.get("checkout_conferido", 0) + 1
 
 
 # ───────────────────────── entrega ─────────────────────────
@@ -491,6 +545,8 @@ def build_markdown(rows: list[dict], stats: dict, meta: dict) -> str:
             low = r.get("tcg_low_usd")
             bucket = "revisar"
             flag = f"⚠️ ref volátil (menor anúncio US${low:.2f} vs market US${r['tcg_usd']:.2f})"
+        if bucket == "compra" and r.get("checkout_alerta"):
+            bucket, flag = "revisar", f"⚠️ {r['checkout_alerta']}"
         r["flag"] = flag
         buckets[bucket].append(r)
     for b in buckets.values():
@@ -500,6 +556,10 @@ def build_markdown(rows: list[dict], stats: dict, meta: dict) -> str:
     if meta.get("parcial"):
         out.append(f"⏳ **PARCIAL — {meta['parcial']} expansões varridas** (entrega incremental; "
                    f"a tabela cresce a cada expansão concluída).")
+        out.append("")
+    if meta.get("falhas"):
+        out.append(f"⚠️ **{len(meta['falhas'])} expansão(ões) NÃO avaliada(s) por falha operacional: "
+                   f"{', '.join(meta['falhas'])}** — tentar de novo; a ausência de deals nelas não significa nada.")
         out.append("")
     out.append(
         f"Expansões: **{meta['expansoes']}** · Referência: TCGplayer market via tcgcsv.com "
@@ -519,6 +579,10 @@ def build_markdown(rows: list[dict], stats: dict, meta: dict) -> str:
         f"{stats['abaixo_piso']} abaixo do piso · {stats.get('sem_preco_valido', 0)} sem preço válido (ct ou ref ≤ 0) · "
         f"**{stats['avaliadas']} avaliadas**"
     )
+    if stats.get("checkout_conferido") or stats.get("checkout_nao_conferido"):
+        out.append(f"Preço de checkout (por carta) conferido em {stats.get('checkout_conferido', 0)} linha(s) que passavam no "
+                   f"corte; {stats.get('checkout_nao_conferido', 0)} sem conferência (vão a REVISAR). As demais linhas usam o "
+                   f"preço cru do scan, que costuma ser menor que o do checkout.")
     if stats.get("ofertas_moeda_pulada"):
         out.append(f"⚠️ {stats['ofertas_moeda_pulada']} ofertas puladas por moeda sem câmbio conhecido.")
     out.append("")
@@ -532,7 +596,7 @@ def build_markdown(rows: list[dict], stats: dict, meta: dict) -> str:
     out.append("")
 
     if buckets["revisar"]:
-        out.append(f"### 🚨 REVISAR — validar manualmente (possível lixo/scam OU referência volátil) — {len(buckets['revisar'])}")
+        out.append(f"### 🚨 REVISAR — validar manualmente (possível lixo/scam, referência volátil OU checkout não conferido) — {len(buckets['revisar'])}")
         out.append("")
         out.extend(_table(buckets["revisar"], bold=False, with_flag=True))
         out.append("")
@@ -553,7 +617,7 @@ def write_csv(rows: list[dict], path: Path) -> None:
     if not rows:
         path.write_text("", encoding="utf-8")
         return
-    cols = ["margem", "roi", "ct_brl", "tcg_usd", "tcg_low_usd", "ref_volatil", "tcg_brl", "dif_brl", "carta", "set", "raridade", "join",
+    cols = ["margem", "roi", "ct_brl", "preco_ct", "ct_scan_brl", "tcg_usd", "tcg_low_usd", "ref_volatil", "tcg_brl", "dif_brl", "carta", "set", "raridade", "join",
             "qtd", "ofertas_nm", "subtipo", "flag", "oferta_url", "tcg_url"]
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
@@ -585,6 +649,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="piso de relevância da referência TCG (frota: ~US$10 p/ singles)")
     ap.add_argument("--fx", type=float, default=None, help="câmbio USD→BRL manual (senão: open.er-api.com)")
     ap.add_argument("--cache-hours", type=float, default=0.0, help="TTL do cache tcgcsv (0 = sem cache)")
+    ap.add_argument("--no-checkout", action="store_true",
+                    help="não conferir o preço de checkout (por carta) das linhas que passam no corte")
     ap.add_argument("--out", default=None, help="prefixo de saída (default outputs/dbs_scan_<ts>)")
     args = ap.parse_args(argv)
 
@@ -647,12 +713,20 @@ def main(argv: list[str] | None = None) -> int:
                    "sem_preco_valido": 0}
     for i, exp in enumerate(targets, 1):
         print(f"[scan] ({i}/{len(targets)}) {exp.get('code')} — {exp.get('name')}…", flush=True)
-        bps = fetch_blueprints(exp["id"], headers)
-        offers = fetch_offers(exp["id"], headers)
-        rows, stats, semref = build_rows(exp, bps, offers, tcg_index, rates, args.min_price_usd,
-                                         sec_index=sec_index)
-        for k in total_stats:
+        try:
+            bps = fetch_blueprints(exp["id"], headers)
+            offers = fetch_offers(exp["id"], headers)
+            rows, stats, semref = build_rows(exp, bps, offers, tcg_index, rates, args.min_price_usd,
+                                             sec_index=sec_index)
+        except Exception as exc:  # noqa: BLE001 — uma expansão com falha não derruba as demais; sai NÃO avaliada
+            print(f"ERRO: {exp.get('code')} NÃO avaliada: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            meta.setdefault("falhas", []).append(exp.get("code") or "?")
+            rows, stats, semref = [], dict.fromkeys(total_stats, 0), []
+        for k in stats:
             total_stats[k] += stats[k]
+        total_stats["_falhas_seguidas"] = 0      # uma queda da API numa expansão não desliga a conferência das próximas
+        if not args.no_checkout:
+            confirm_checkout(rows, rates, args.threshold, lambda b: fetch_blueprint_offers(b, headers), total_stats)
         all_rows.extend(rows)
         all_semref.extend(semref)
         # entrega PARCIAL cumulativa a cada expansão — run longo nunca fica mudo
@@ -666,6 +740,9 @@ def main(argv: list[str] | None = None) -> int:
     md = md_path.read_text(encoding="utf-8")
     print("\n" + md)
     print(f"\n[out] {md_path} + {prefix.with_suffix('.csv')} + {Path(str(prefix) + '_semref.csv')}")
+    if meta.get("falhas"):
+        print(f"ERRO: expansões NÃO avaliadas (tentar de novo): {', '.join(meta['falhas'])}", file=sys.stderr)
+        return EXIT_SET_FAILURE
     return 0
 
 

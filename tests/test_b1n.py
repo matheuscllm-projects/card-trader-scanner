@@ -204,7 +204,7 @@ def test_canary_set_with_many_missing_keys_is_operational_failure_not_no_coverag
 # ───────── validação per-blueprint: graduado recusado, variante exata, moeda não suportada ─────────
 def _sc_val():
     from test_b1m import _scanner, _opp_for
-    return _scanner(), _opp_for("PokePosta-Store")
+    return _scanner(), _opp_for("loja-exemplo-1")
 
 
 def test_validation_refuses_a_graded_listing():

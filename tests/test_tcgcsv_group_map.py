@@ -233,7 +233,7 @@ def _multi_group_provider(groups, per_group):
 
 def _products(numbers):
     return {"results": [
-        {"productId": pid, "name": f"Card {pid}",
+        {"productId": pid, "name": "",
          "extendedData": [{"name": "Number", "value": num}]}
         for pid, num in numbers.items()
     ]}

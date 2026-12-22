@@ -49,7 +49,7 @@ def test_real_fixture_has_no_top_level_price_cents():
 
 
 def test_real_payload_gives_a_live_price_and_a_validated_status():
-    s, o = _scanner(), _opp_for("PokePosta-Store")
+    s, o = _scanner(), _opp_for("loja-exemplo-1")
     s._enrich_validation(o, REAL_LISTINGS)
     assert o.live_price_brl == pytest.approx(345.36)
     assert o.validation_status in ("VALIDATED_REAL", "VALIDATED_MARKUP", "PRICE_CHANGED")
@@ -58,7 +58,7 @@ def test_real_payload_gives_a_live_price_and_a_validated_status():
 
 @pytest.mark.parametrize("bad", [0, None, float("nan"), float("inf"), -5, "x"])
 def test_invalid_live_price_is_never_validated_real(bad):
-    s, o = _scanner(), _opp_for("PokePosta-Store")
+    s, o = _scanner(), _opp_for("loja-exemplo-1")
     listing = dict(REAL_LISTINGS[0])
     listing["price"] = {"cents": bad, "currency": "BRL"}
     s._enrich_validation(o, [listing])
@@ -68,14 +68,14 @@ def test_invalid_live_price_is_never_validated_real(bad):
 
 
 def test_missing_price_field_entirely_is_invalid_not_zero():
-    s, o = _scanner(), _opp_for("PokePosta-Store")
+    s, o = _scanner(), _opp_for("loja-exemplo-1")
     listing = {k: v for k, v in REAL_LISTINGS[0].items() if k != "price"}
     s._enrich_validation(o, [listing])
     assert o.validation_status == "PRECO_INVALIDO" and o.live_price_brl is None
 
 
 def test_legacy_top_level_shape_still_works():
-    s, o = _scanner(), _opp_for("PokePosta-Store")
+    s, o = _scanner(), _opp_for("loja-exemplo-1")
     listing = {k: v for k, v in REAL_LISTINGS[0].items() if k != "price"}
     listing.update(price_cents=34536, price_currency="BRL")
     s._enrich_validation(o, [listing])
@@ -85,8 +85,8 @@ def test_legacy_top_level_shape_still_works():
 def test_summary_counts_real_only_when_the_live_price_is_valid(caplog):
     import logging
     s = _scanner()
-    good, bad = _opp_for("PokePosta-Store", price_brl=345.0), _opp_for("Derek Lankford", price_brl=345.0)
-    bad_listings = [dict(l, price={"cents": 0, "currency": "BRL"}) if l["user"]["username"] == "Derek Lankford" else l
+    good, bad = _opp_for("loja-exemplo-1", price_brl=345.0), _opp_for("vendedor-exemplo-2", price_brl=345.0)
+    bad_listings = [dict(l, price={"cents": 0, "currency": "BRL"}) if l["user"]["username"] == "vendedor-exemplo-2" else l
                     for l in REAL_LISTINGS]
     s.ct = MagicMock()
     s.language = "en"
@@ -115,7 +115,7 @@ def test_end_to_end_validation_to_xlsx_to_postprocess_reaches_revisar_with_live_
     s.language = "en"
     s.ct.list_listings_by_blueprint.return_value = {"117903": REAL_LISTINGS}
     s.stats = {}
-    o = _opp_for("PokePosta-Store")
+    o = _opp_for("loja-exemplo-1")
     o.margin_pct, o.net_margin_pct = (1000 - 250) / 1000, 0.7
     s.validate_per_blueprint([o])
     out = tmp_path / "scan.xlsx"
@@ -136,7 +136,7 @@ def test_end_to_end_invalid_live_price_stays_visible_as_revisar_not_sem_ref(tmp_
     s.language = "en"
     s.ct.list_listings_by_blueprint.return_value = {"117903": [dict(l, price={"cents": 0, "currency": "BRL"}) for l in REAL_LISTINGS]}
     s.stats = {}
-    o = _opp_for("PokePosta-Store")
+    o = _opp_for("loja-exemplo-1")
     o.margin_pct, o.net_margin_pct = 0.75, 0.7
     s.validate_per_blueprint([o])
     out = tmp_path / "scan.xlsx"

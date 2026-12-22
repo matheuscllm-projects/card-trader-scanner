@@ -166,7 +166,7 @@ def test_validation_summary_counts_api_errors_and_unsupported_currency(caplog):
     s = _scanner()
     s.ct = MagicMock()
     s.language = "en"
-    a, b, c = _opp_for("PokePosta-Store", 345.0), _opp_for("Derek Lankford", 345.0), _opp_for("PokePosta-Store", 345.0)
+    a, b, c = _opp_for("loja-exemplo-1", 345.0), _opp_for("vendedor-exemplo-2", 345.0), _opp_for("loja-exemplo-1", 345.0)
     c.listing = c.listing.__class__(**{**c.listing.__dict__, "blueprint_id": 5})
     b.listing = b.listing.__class__(**{**b.listing.__dict__, "blueprint_id": 6})
     gbp = [dict(l, price={"cents": 1000, "currency": "GBP"}) for l in REAL]

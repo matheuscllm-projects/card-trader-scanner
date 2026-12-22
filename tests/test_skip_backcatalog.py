@@ -38,31 +38,31 @@ def _exp(*codes):
 
 # ── filter_modern_sets ──────────────────────────────────────────────────
 def test_keeps_priority_drops_backcatalog():
-    """Mantém os modernos (sv1, scr); descarta os antigos (base1, n2, ecard1)."""
-    exps = _exp("base1", "sv1", "n2", "scr", "ecard1")
+    """Mantém os modernos (svi, scr); descarta os antigos (base1, n2, ecard1)."""
+    exps = _exp("base1", "svi", "n2", "scr", "ecard1")
     kept = [e["code"] for e in filter_modern_sets(exps)]
-    assert kept == ["sv1", "scr"]
+    assert kept == ["svi", "scr"]
 
 
 def test_preserves_input_order():
     """Não reordena — mantém a ordem de entrada dos sobreviventes."""
-    exps = _exp("scr", "sv1", "par")  # todos priority, fora da ordem da const
+    exps = _exp("scr", "svi", "par")  # todos priority, fora da ordem da const
     kept = [e["code"] for e in filter_modern_sets(exps)]
-    assert kept == ["scr", "sv1", "par"]
+    assert kept == ["scr", "svi", "par"]
 
 
 def test_case_insensitive():
     """Code em maiúsculas casa com a const (minúscula); preserva o case original."""
-    exps = _exp("SV1", "Scr", "BASE1")
+    exps = _exp("SVI", "Scr", "BASE1")
     kept = [e["code"] for e in filter_modern_sets(exps)]
-    assert kept == ["SV1", "Scr"]
+    assert kept == ["SVI", "Scr"]
 
 
 def test_tolerates_missing_or_none_code():
     """code ausente/None/"" não quebra — é descartado (não casa priority)."""
-    exps = [{"code": "sv1"}, {"code": None}, {"name": "sem code"}, {"code": ""}]
+    exps = [{"code": "svi"}, {"code": None}, {"name": "sem code"}, {"code": ""}]
     kept = [e.get("code") for e in filter_modern_sets(exps)]
-    assert kept == ["sv1"]
+    assert kept == ["svi"]
 
 
 def test_empty_input_empty_output():
