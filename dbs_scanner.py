@@ -51,6 +51,7 @@ Requer CT_JWT (env var ou .env deste repo). Câmbio: --fx OU automático
 from __future__ import annotations
 
 from chat_format import reference_price
+from ct_economics import low_listing_alert
 
 import argparse
 import csv
@@ -545,6 +546,10 @@ def build_markdown(rows: list[dict], stats: dict, meta: dict) -> str:
             low = r.get("tcg_low_usd")
             bucket = "revisar"
             flag = f"⚠️ ref volátil (menor anúncio US${low:.2f} vs market US${r['tcg_usd']:.2f})"
+        if bucket == "compra" and r.get("tcg_low_usd") and r.get("tcg_usd"):
+            low_alert = low_listing_alert(r["ct_brl"] * r["tcg_usd"] / r["tcg_brl"], r["tcg_usd"], r["tcg_low_usd"])
+            if low_alert:
+                bucket, flag = "revisar", f"⚠️ {low_alert}"
         if bucket == "compra" and r.get("checkout_alerta"):
             bucket, flag = "revisar", f"⚠️ {r['checkout_alerta']}"
         r["flag"] = flag

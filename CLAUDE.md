@@ -767,6 +767,10 @@ Se um dia você quiser dar ainda mais tempo a todas, o `--per-set-timeout 25`
   REVISAR. Assinada/alterada nunca entra. Nome da oferta ≠ nome do produto da referência → "Sem Ref Compatível".
 - **Alerta Versão / OUTRO_ANUNCIO (2026-12-22):** impressão especial (Staff, Prerelease, Master Ball…) declarada só de um
   lado → REVISAR. Preço conferido em OUTRO anúncio do vendedor, >5% abaixo do scan → `OUTRO_ANUNCIO`, REVISAR.
+- **Alerta Menor Anúncio (2026-12-22):** menor anúncio do TCGplayer ≤ preço de compra, ou > 2× o valor de mercado →
+  REVISAR (`ct_economics.low_listing_alert`; vale em Pokémon, One Piece e Dragon Ball). Vale para qualquer condição: confira.
+- **Coleção nova fora das listas** (rodapé/resumo): incluir o código em `PRIORITY_SET_CODES`, `CT_SET_TO_TCGCSV_GROUP_IDS`,
+  `config.yaml` e no G1 do `/scan`; um teste exige que as quatro concordem.
 - **Cabeçalho da entrega:** o postprocess imprime, a partir das abas de desfecho do scanner, uma linha por tipo:
   "⚠ N set(s) NÃO avaliados por falha operacional: … — tentar de novo" (a ausência de deals neles não significa
   nada), "N set(s) sem cobertura: …" e "N set(s) pulados pela skip-list (decisão registrada, não avaliados neste
@@ -920,7 +924,7 @@ Se um dia você quiser dar ainda mais tempo a todas, o `--per-set-timeout 25`
 python -m pytest              # Windows: .venv\Scripts\python.exe -m pytest
 ```
 
-- **1467 testes** coletados (`python -m pytest -q` em 2026-12-22 no Linux: 1419 passed,
+- **1496 testes** coletados (`python -m pytest -q` em 2026-12-22 no Linux: 1448 passed,
   48 skipped — os pulados dependem de PowerShell/Windows).
 - O `pytest.ini` escopa a coleta a `testpaths=tests` **de propósito**: os
   `scripts/test_*.py` são run-scripts standalone (testes operacionais rodados à
@@ -943,7 +947,7 @@ tcgcsv_productid.py         resolver offline de productId TCGplayer (pro join DH
 config.yaml                 configuração
 CHANGELOG.md                histórico narrativo completo (desde 2026-04-29)
 pytest.ini                  escopo da suíte (testpaths=tests)
-tests/                      a suíte do pytest (1467 testes)
+tests/                      a suíte do pytest (1496 testes)
 scripts/                    utilitários operacionais: recover_from_checkpoint.py, checkpoint_to_partial.py,
                             peek_deals.py, launchers .ps1 do PC do operador, e run-scripts test_*.py (fora do pytest)
 diagnose_*.py (raiz)        scripts de diagnóstico pontual (jtg, no_deals, pricing)

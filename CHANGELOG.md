@@ -4,6 +4,16 @@ Mudanças cumulativas do `cardtrader_scanner.py` + `cardtrader_postprocess.py`.
 Sob git desde 2026-05-13 (`matheus-tcg/card-trader-scanner`); CHANGELOG
 mantido como narrativa adicional além dos commits.
 
+## 2026-12-22 — Menor anúncio, coleção nova e filtro de mais procuradas
+
+- **Menor anúncio do TCGplayer** (já vinha no download, era ignorado): igual ou abaixo da compra, ou acima do dobro do
+  valor de mercado → coluna `Alerta Menor Anúncio` e REVISAR. Só sinaliza: não muda margem. Vale também em One
+  Piece/Dragon Ball (além do "ref volátil" que já existia).
+- **Coleção nova fora das listas:** o resumo e o rodapé avisam lançamentos do último ano que o tcgcsv tem e o scanner
+  não, com o código da CardTrader quando o nome bate. Teste garante que as quatro listas de sets modernos concordam.
+- **`--chase-only`** diz quantas ofertas deixou de fora e quais passariam no corte (até 20 pelo nome).
+- O roteiro `/scan` não orienta mais a consulta paga do PriceCharting (Firecrawl).
+
 ## 2026-12-22 — Piso de US$ 10 no valor de mercado (Pokémon)
 
 - `--min-price-usd` (padrão 10) passa a olhar o **valor de mercado** da carta, não o preço de compra (decisão do operador):
