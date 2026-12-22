@@ -36,7 +36,7 @@ aponta onde dá pra comprar barato na Europa e revender caro. É o caminho
 Invariantes que valem para TODOS os scanners:
 
 - **Margem sobre a VENDA, mínimo 30%** — `(ref − compra)/ref` decide o corte; o ROI `(ref − compra)/compra` é só informativo (não filtra, não classifica, não ordena). Sem nenhuma taxa embutida (frete, cartão, IOF — o operador calcula por fora). Vale igual para Pokémon (CardTrader), One Piece e Dragon Ball: a base é a venda, nunca a compra.
-- **Piso de relevância R$50 (~US$10) — SÓ para cartas avulsas (singles).** Produtos SELADOS não têm piso (decisão do operador, 2026-06-27); lá o único critério é a margem ≥30%.
+- **Piso de relevância R$50 (~US$10) — SÓ para cartas avulsas (singles)**, medido no **valor de mercado** da carta, nunca no preço de compra (decisão do operador, 2026-12-22; `--min-price-usd`). Produtos SELADOS não têm piso (decisão do operador, 2026-06-27); lá o único critério é a margem ≥30%.
 - **Só Near Mint** — condição por match EXATO `== "NM"`, nunca substring (já vazou SP).
 - **Nunca inventar preço** — fonte falhou → marca fallback/erro e segue; jamais fabrica número.
 - **Nunca recomendar compra** — o scanner reporta margem, flags e fontes; a decisão de capital é do operador.
@@ -920,7 +920,7 @@ Se um dia você quiser dar ainda mais tempo a todas, o `--per-set-timeout 25`
 python -m pytest              # Windows: .venv\Scripts\python.exe -m pytest
 ```
 
-- **1456 testes** coletados (`python -m pytest -q` em 2026-12-22 no Linux: 1408 passed,
+- **1467 testes** coletados (`python -m pytest -q` em 2026-12-22 no Linux: 1419 passed,
   48 skipped — os pulados dependem de PowerShell/Windows).
 - O `pytest.ini` escopa a coleta a `testpaths=tests` **de propósito**: os
   `scripts/test_*.py` são run-scripts standalone (testes operacionais rodados à
@@ -943,7 +943,7 @@ tcgcsv_productid.py         resolver offline de productId TCGplayer (pro join DH
 config.yaml                 configuração
 CHANGELOG.md                histórico narrativo completo (desde 2026-04-29)
 pytest.ini                  escopo da suíte (testpaths=tests)
-tests/                      a suíte do pytest (1456 testes)
+tests/                      a suíte do pytest (1467 testes)
 scripts/                    utilitários operacionais: recover_from_checkpoint.py, checkpoint_to_partial.py,
                             peek_deals.py, launchers .ps1 do PC do operador, e run-scripts test_*.py (fora do pytest)
 diagnose_*.py (raiz)        scripts de diagnóstico pontual (jtg, no_deals, pricing)

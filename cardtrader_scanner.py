@@ -29,7 +29,7 @@ Uso:
     python cardtrader_scanner.py                          # Scan padrão
     python cardtrader_scanner.py --sets svi pal obf       # Sets específicos
     python cardtrader_scanner.py --threshold 35           # Margem mín 35%
-    python cardtrader_scanner.py --min-price-usd 15       # Preço mín USD
+    python cardtrader_scanner.py --min-price-usd 15       # Valor de mercado mín USD
     python cardtrader_scanner.py --dry-run                # Usa só cache
     python cardtrader_scanner.py --provider justtcg       # Troca pricing API
 
@@ -389,7 +389,7 @@ CT_POKEMON_GAME_ID = 5
 
 # Defaults do scanner (sobrescritos por CLI)
 MARGIN_THRESHOLD = 0.30          # 30% margem mínima (requisito do usuário)
-MIN_PRICE_USD = 10.0             # filtro extra do usuário
+MIN_PRICE_USD = 10.0             # piso do VALOR DE MERCADO da carta (não do preço de compra)
 LANGUAGE_FILTER = "en"           # apenas inglês (default; --language muda)
 # v2.29: a API aceita apelidos no `?language=` (zh/cn/chinese casam zh-CN), mas
 # a OFERTA traz o código canônico (`pokemon_language: "zh-CN"`). Sem normalizar,
@@ -3525,6 +3525,7 @@ class Scanner:
             "skipped_invalid_price": 0,       # B1n: sem preço CT válido (ausente/0/não finito)
             "skipped_unexpected_payload": 0,  # B1n: campo obrigatório ausente (graded/condition/língua/vendedor)
             "listings_no_blueprint": 0, "listings_rejected_by_filters": 0, "listings_deduped": 0,
+            "listings_mercado_abaixo_piso": 0, "listings_baratas_sem_mercado": 0,   # piso US$ no valor de mercado
             "listings_canary_discarded": 0,   # B1o: válidas descartadas porque o canário de formato disparou no set
             "expansions_skipped_by_list": 0,  # v2.4: sets pulados via skip-list
             "expansions_timed_out": 0,        # v2.4: sets que estouraram per_set_timeout
@@ -3714,6 +3715,7 @@ class Scanner:
                   "skipped_invalid_price", "skipped_unexpected_payload", "skipped_exotic_currency"):
             self.stats.setdefault(k, 0)
         best_by_uid: dict[str, Listing] = {}
+        self._floor_alt = {}     # uid → cópia mais barata com compra ≥ piso (ver _apply_market_floor)
         langs_seen: dict[str, int] = {}
         for raw in raw_listings:
             l = self._parse_listing(raw, bp_index)
@@ -3728,6 +3730,9 @@ class Scanner:
                 self._count("listings_deduped")
             if not existing or l.price_brl < existing.price_brl:
                 best_by_uid[l.uid] = l
+            alt = self._floor_alt.get(l.uid)
+            if not self._under_floor(l) and (alt is None or l.price_brl < alt.price_brl):
+                self._floor_alt[l.uid] = l
         return best_by_uid, langs_seen
 
     PAYLOAD_CANARY_FRACTION = 0.10      # fração de listings do set sem uma chave obrigatória que dispara o canário
@@ -3774,7 +3779,9 @@ class Scanner:
             f" + {st.get('listings_deduped', 0)} duplicadas + {st.get('listings_rejected_by_filters', 0)} reprovadas nos filtros"
             f" + {st.get('listings_no_blueprint', 0)} sem blueprint + {st.get('skipped_invalid_price', 0)} sem preço CT válido"
             f" + {st.get('skipped_unexpected_payload', 0)} payload inesperado + {st.get('skipped_exotic_currency', 0)} moeda não suportada"
-            f" + {st.get('listings_canary_discarded', 0)} descartadas pelo canário de formato",
+            f" + {st.get('listings_canary_discarded', 0)} descartadas pelo canário de formato"
+            f" + {st.get('listings_mercado_abaixo_piso', 0)} com valor de mercado abaixo do piso"
+            f" + {st.get('listings_baratas_sem_mercado', 0)} baratas sem valor de mercado para conferir",
             f"sem preço CT válido: {st.get('skipped_invalid_price', 0)} | payload inesperado: {st.get('skipped_unexpected_payload', 0)}"
             f" | moeda não suportada: {st.get('skipped_exotic_currency', 0)}"
             f" | descartadas pelo canário de formato: {st.get('listings_canary_discarded', 0)}",
@@ -3806,12 +3813,54 @@ class Scanner:
         # pricing corrompido no pokemontcg.io). Ver _TRAINER_GALLERY_RE.
         if l.collector_number and _TRAINER_GALLERY_RE.match(l.collector_number):
             return False
-        # Filtro min_price_usd: converte BRL→USD via FX pra manter o threshold
-        # em USD (referência TCGPlayer), sem importar a moeda do listing.
-        price_usd_equiv = l.price_brl / self.usd_brl
-        if price_usd_equiv < self.min_price_usd:
-            return False
-        return True
+        return True                  # o piso em US$ olha o valor de mercado: ver _apply_market_floor
+
+    def _under_floor(self, l: Listing) -> bool:
+        """O preço de COMPRA está abaixo do piso (--min-price-usd)?"""
+        floor = self.__dict__.get("min_price_usd") or 0
+        return bool(floor) and l.price_brl / self.usd_brl < floor
+
+    def _apply_market_floor(self, exp_code: str, exp_name: str, best_by_uid: dict) -> bool:
+        """Piso em US$ sobre o VALOR DE MERCADO (decisão do dono, 2026-12-22), não sobre o preço de compra: a carta de
+        US$ 7 que vale US$ 30 segue. Só a oferta com compra abaixo do piso precisa ser conferida aqui (com compra acima e
+        mercado abaixo a margem é negativa: segue visível, nunca é COMPRA). A conferência usa SÓ o tcgcsv, que já traz o
+        set inteiro em um lote; a pokemontcg.io custaria uma consulta por carta barata. Quem não passa sai do funil
+        CONTADO: mercado abaixo do piso, ou sem valor de mercado para conferir. Devolve False quando o tcgcsv falhou
+        (rede), para o set não sair como completo sem ter sido avaliado."""
+        cheap = [uid for uid, l in best_by_uid.items() if self._under_floor(l)]
+        if not cheap:
+            return True
+        bulk = (self.pricing if isinstance(self.pricing, TcgCsvFallbackProvider)
+                else self.tcgcsv if self._tcgcsv_can_fallback() else None)
+        ready = bulk is not None and bulk.prefill_set(
+            exp_code, self._ptcg_setcodes_for(exp_code), best_by_uid[cheap[0]].set_name or exp_name)
+        source_ok = bool(ready) or bulk is None or getattr(bulk, "last_prefill_status", None) != "fetch_failed"
+        kept = below = unknown = 0
+        for uid in cheap:
+            market = None
+            if ready:
+                try:
+                    market = self._ask(bulk, best_by_uid[uid])
+                except Exception as e:  # noqa: BLE001 — uma carta não derruba o set; ela sai contada como não conferida
+                    log.debug(f"  piso: tcgcsv falhou em {best_by_uid[uid].card_name}: {e!r}")
+            if market and market >= self.min_price_usd:
+                kept += 1
+                continue
+            costlier = (self.__dict__.get("_floor_alt") or {}).get(uid)
+            if not market and costlier is not None:
+                best_by_uid[uid] = costlier      # cópia do mesmo vendedor com compra acima do piso: segue o fluxo normal
+                continue
+            del best_by_uid[uid]
+            if market:
+                below += 1
+            else:
+                unknown += 1
+        self._count("listings_after_filters", -(below + unknown))
+        self._count("listings_mercado_abaixo_piso", below)
+        self._count("listings_baratas_sem_mercado", unknown)
+        log.info(f"  piso US$ {self.min_price_usd:g} no valor de mercado: {len(cheap)} ofertas com compra abaixo dele → "
+                 f"{kept} seguem, {below} com mercado abaixo do piso, {unknown} sem valor de mercado para conferir")
+        return source_ok
 
     def _costs(self) -> Costs:
         """Custos informativos (ct_economics). `--hub-fee` = taxa do Hub só p/ as colunas
@@ -4167,6 +4216,9 @@ class Scanner:
             reason = abort_reason or f"{len(left)}_of_{total}_without_reference"
         else:
             status, reason = "complete_with_unpriced", f"{len(left)}_of_{total}_without_reference"
+        if status != "operational_failure" and self.__dict__.get("_floor_failed"):
+            # as ofertas com compra abaixo do piso não puderam ser conferidas: o set NÃO foi avaliado por inteiro
+            status, reason = "operational_failure", "tcgcsv_fetch_failed_baratas_nao_conferidas"
         self._set_outcome(status, reason)
         self._set_unpriced = len(left)
         if left:
@@ -4272,6 +4324,10 @@ class Scanner:
         best_by_uid, langs_seen = self._ingest_raw_listings(raw_listings, bp_index)
         if self._check_payload_canary(exp_code, total=len(raw_listings), kept=len(best_by_uid)):
             return
+        self._floor_failed = not self._apply_market_floor(exp_code, exp_name, best_by_uid)
+        if self._floor_failed and not best_by_uid:
+            self._set_outcome("operational_failure", "tcgcsv_fetch_failed")
+            return
 
         # v2.29: diagnóstico do "verde mas vazio" por idioma — o servidor
         # devolveu ofertas mas NENHUMA bateu o idioma configurado (apelido não
@@ -4283,7 +4339,7 @@ class Scanner:
                 f"código em --language (apelidos conhecidos: {sorted(LANGUAGE_ALIASES)})."
             )
 
-        log.info(f"  {len(best_by_uid)} listings após filtros (NM, {lang.upper()}, não-graded, ≥${self.min_price_usd})")
+        log.info(f"  {len(best_by_uid)} listings após filtros (NM, {lang.upper()}, não-graded, mercado ≥ US$ {self.min_price_usd:g})")
 
         # v2.26: provider PRIMÁRIO tcgcsv é bulk-por-set — sem prefill, todo
         # market_price_usd devolve None. Lote 3: distingue lacuna da FONTE
@@ -4879,7 +4935,7 @@ class Scanner:
         self.stats["filtros_aplicados"] = (
             f"NM exato (Near Mint); idioma {str(getattr(self, 'language', 'en')).upper()}; "
             f"{'não graduada' if self.exclude_graded else 'graduadas INCLUÍDAS'}; sem assinada/alterada; sem Trainer/Galarian Gallery (TG/GG); "
-            f"piso de preço US$ {self.min_price_usd:g}; deduplicação por oferta (mesmo produto+vendedor)")
+            f"piso de US$ {self.min_price_usd:g} no valor de mercado da carta; deduplicação por oferta (mesmo produto+vendedor)")
         self.noref_rows: list[dict] = []     # B1: ofertas sem referência compatível
         skipped_info: list[str] = []         # B1q: sets pulados pela skip-list (decisão registrada, visível na entrega)
         self.stats.setdefault("listings_sem_ref_compativel", 0)
@@ -5904,7 +5960,7 @@ def parse_args():
     p.add_argument("--threshold", type=float, default=MARGIN_THRESHOLD,
                    help=f"Margem mínima bruta (default: {MARGIN_THRESHOLD})")
     p.add_argument("--min-price-usd", type=float, default=MIN_PRICE_USD,
-                   help=f"Preço mínimo por carta em USD (default: {MIN_PRICE_USD})")
+                   help=f"Valor de MERCADO mínimo da carta em USD, não o preço de compra (default: {MIN_PRICE_USD})")
     p.add_argument("--language", type=str, default=LANGUAGE_FILTER,
                    help=("v2.29: idioma das OFERTAS no CT (properties_hash."
                          "pokemon_language). Default 'en' (comportamento "

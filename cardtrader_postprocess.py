@@ -965,7 +965,9 @@ def build_summary(df: pd.DataFrame, cfg: DecisionConfig, extra_blocks: dict | No
         origin.append(("⚠️ Cobertura baixa (menos da metade precificada)", str(st.get("cobertura_baixa"))))
     if str(st.get("saude_fonte_principal") or "").strip() not in ("", "nan"):
         origin.append(("Fonte principal de preço", str(st.get("saude_fonte_principal"))))
-    for lbl, key in (("--chase-only descartou", "skipped_non_chase"),
+    for lbl, key in (("Fora: valor de mercado abaixo do piso em US$", "listings_mercado_abaixo_piso"),
+                     ("Fora: compra abaixo do piso e sem valor de mercado para conferir", "listings_baratas_sem_mercado"),
+                     ("--chase-only descartou", "skipped_non_chase"),
                      ("--opportunities-only descartou", "opportunities_only_descartadas")):
         try:
             if int(float(st.get(key) or 0)) > 0:
@@ -1262,6 +1264,10 @@ def _origin_lines(scan_stats: dict | None, n_priced: int) -> list[str]:
     if cb is not None and str(cb).strip() and str(cb) != "nan":
         out.append(f"_⚠️ Cobertura baixa (menos da metade das ofertas precificada): {str(cb).strip()}._")
     nc, no = num("skipped_non_chase"), num("opportunities_only_descartadas")
+    low, unk = num("listings_mercado_abaixo_piso"), num("listings_baratas_sem_mercado")
+    if low or unk:
+        out.append(f"_Fora pelo piso em US$: {low or 0} oferta(s) com valor de mercado abaixo dele e {unk or 0} barata(s) "
+                   "sem valor de mercado para conferir (não aparecem em nenhuma aba)._")
     if nc:
         out.append(f"_--chase-only descartou {nc} oferta(s) antes da precificação (não aparecem em nenhuma aba)._")
     if no:

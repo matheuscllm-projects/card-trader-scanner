@@ -4,6 +4,15 @@ Mudanças cumulativas do `cardtrader_scanner.py` + `cardtrader_postprocess.py`.
 Sob git desde 2026-05-13 (`matheus-tcg/card-trader-scanner`); CHANGELOG
 mantido como narrativa adicional além dos commits.
 
+## 2026-12-22 — Piso de US$ 10 no valor de mercado (Pokémon)
+
+- `--min-price-usd` (padrão 10) passa a olhar o **valor de mercado** da carta, não o preço de compra (decisão do operador):
+  a carta de US$ 7 que vale US$ 30 deixa de sumir. One Piece/Dragon Ball já funcionavam assim.
+- Oferta com compra abaixo do piso é conferida só no tcgcsv (o set inteiro em um lote, sem consulta extra por carta). As
+  que ficam de fora são CONTADAS no funil, no resumo e no rodapé: mercado abaixo do piso, ou sem valor de mercado.
+- tcgcsv fora do ar → o set sai como "tentar de novo", nunca como completo.
+- `--language` continua com `--min-price-usd 0` (a referência principal desse modo é o eBay, aplicada depois).
+
 ## 2026-12-22 — Revisão: falsos positivos, sets modernos esquecidos e falhas silenciosas
 
 **Pokémon**
