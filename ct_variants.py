@@ -530,13 +530,24 @@ _NAME_FORM_WORDS = frozenset({
     "species", "legend", "prime", "break", "tag", "basic", "special", "energy", "the", "of", "and",
     "iron", "tapu", "professor", "great", "double", "rare", "mr", "black", "white", "super"})
 # Formas que se excluem: mesmo Pokémon, cartas diferentes ("Black Kyurem ex" × "White Kyurem ex").
-_NAME_RIVAL_FORMS = ({"black", "white"}, {"single", "rapid"}, {"dark", "light"}, {"alolan", "galarian", "hisuian", "paldean"})
+_NAME_RIVAL_FORMS = ({"black", "white"}, {"single", "rapid"}, {"dark", "light"}, {"alolan", "galarian", "hisuian", "paldean"},
+                     {"f", "m"})                              # Nidoran♀ × Nidoran♂
 _NAME_RIVALS = {frozenset({"nidorino", "nidorina"})}
 
 
+# Símbolos que fazem parte do nome da carta: viram palavra antes de o texto perder o que não é ASCII.
+_NAME_SYMBOLS = (("\u2019", "'"), ("♀", " f "), ("♂", " m "), ("°", "o"), (r"[☆★](?:\s*gold star\b)?", " star "),
+                 (r"δ(?:\s*delta species\b)?", " delta species "), (r"◇(?:\s*prism star\b)?", " prism star "))
+_NAME_SYMBOLS = tuple((re.compile(rx, re.I), word) for rx, word in _NAME_SYMBOLS)
+_NIDORAN = re.compile(r"\bnidoran[\s(\[-]*(f(?:emale)?|m(?:ale)?)\b[)\]]?")
+
+
 def _ascii_lower(text) -> str:
-    t = unicodedata.normalize("NFKD", str(text or "").replace("\u2019", "'"))
-    return t.encode("ascii", "ignore").decode().lower()
+    t = str(text or "")
+    for rx, word in _NAME_SYMBOLS:
+        t = rx.sub(word, t)
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
+    return _NIDORAN.sub(lambda m: f"nidoran {m.group(1)[0]}", t)      # "Nidoran♀" = "Nidoran (F)" = "Nidoran Female"
 
 
 def _name_words(name) -> list:
@@ -550,9 +561,12 @@ def _name_core(name) -> list:
     return [w for w in _WORDS.findall(t.replace("'", "")) if w not in _NAME_TYPE_WORDS and w not in _NAME_FORM_WORDS]
 
 
-def names_conflict(offer_name, product_name) -> bool:
+def names_conflict(offer_name, product_name, offer_version="") -> bool:
     """True só quando os dois nomes são claramente de cartas DIFERENTES: nenhuma palavra em comum além de dono e forma, e
-    grafias distantes. Conservador: nome vazio/não latino, ou só de palavras genéricas = compara o nome inteiro."""
+    grafias distantes. Conservador: nome vazio/não latino, ou só de palavras genéricas = compara o nome inteiro. Mesmo nome
+    fora a impressão especial nunca é conflito ("Porygon 2" Staff = "Porygon2 (Staff)")."""
+    if _same_card_name(offer_name, offer_version, product_name):
+        return False
     a, b = _name_core(offer_name), _name_core(product_name)
     if not a or not b:
         a, b = _name_words(offer_name), _name_words(product_name)
@@ -567,9 +581,16 @@ def names_conflict(offer_name, product_name) -> bool:
     return ja != jb and difflib.SequenceMatcher(None, ja, jb).ratio() < 0.86     # 1 letra de diferença = grafia
 
 
+_TOURNAMENT = r"(?:leagues?|championships?|tournaments?|cup|regionals?|nationals?|worlds|liga|torneio|campeonato|copa)"
+_TOURNAMENT_GAP = r"(?:(?:pokemon|world|regional|national|international|state|city|at|in|the|da|do|de|na|no|\d{4})[\s-]+)*"
+
+
 def _place(english: str, digit: str, portuguese: str) -> str:
-    """"1st Place", "First Place", "1º Lugar", "1ª/1° Lugar" (o sinal já virou o/a/nada), "Primeiro Lugar"."""
-    return rf"\b(?:(?:{english})[\s-]*place|(?:{digit}\.?[oa]?|{portuguese}[oa])[\s-]*lugar)\b"
+    """"1st Place", "First Place", "1º/1ª/1° Lugar" (o sinal já virou o/a), "Primeiro Lugar". Sem "place/lugar", o ordinal só
+    vale junto do torneio ("1º Pokémon League", "Pokemon League (1st)"), nunca em "1st Edition"."""
+    ordinal = rf"(?:{english}|{digit}\.?[oa]|{portuguese}[oa])"
+    return (rf"\b(?:{ordinal}[\s-]*(?:place|lugar)|{digit}[\s-]*lugar|{ordinal}[\s-]*{_TOURNAMENT_GAP}{_TOURNAMENT}"
+            rf"|{_TOURNAMENT}(?: \d{{4}})?[\s()\[\],:|-]*{ordinal}(?= ?(?:$|[)\],;/|]|- |staff\b|holo|foil|promo)))(?![a-z0-9])")
 
 
 # ─── Revisão 2026-12-22: impressão especial (mesmo nº, preço muito diferente) ─
@@ -578,7 +599,7 @@ def _place(english: str, digit: str, portuguese: str) -> str:
 _PRINT_MARKERS = (
     ("staff", r"\bstaff\b"), ("prerelease", r"\bpre-?\s?release\b"), ("stamp", r"\bstamp(?:ed)?\b"),
     ("cosmos", r"\bcosmos\b"), ("cracked ice", r"\bcracked ice\b"), ("non-holo", r"\bnon[\s-]*holo\w*"),
-    ("jumbo", r"\b(?:jumbo|oversized?)\b"), ("league", r"\bleague\b"), ("winner", r"\bwinner\b"),
+    ("jumbo", r"\b(?:jumbo|oversized?)\b"), ("league", r"\b(?:pokemon )?league\b"), ("winner", r"\bwinner\b"),
     # colocação: cada uma é outro produto, com outro preço ("4th Place" nunca vale por "1st Place")
     ("1st place", _place("1st|first", "1", "primeir")), ("2nd place", _place("2nd|second", "2", "segund")),
     ("3rd place", _place("3rd|third", "3", "terceir")), ("4th place", _place("4th|fourth", "4", "quart")),
@@ -586,7 +607,7 @@ _PRINT_MARKERS = (
     ("semi-finalist", r"\bsemi[\s-]?finalist\b"), ("quarter-finalist", r"\bquarter[\s-]?finalist\b"),
     ("top 4", r"\btop[\s-]?(?:4|four)\b"), ("top 8", r"\btop[\s-]?(?:8|eight)\b"),
     ("top 16", r"\btop[\s-]?(?:16|sixteen)\b"), ("top 32", r"\btop[\s-]?(?:32|thirty[\s-]?two)\b"),
-    ("championship", r"\bchampionships?\b"),
+    ("championship", r"\b(?:pokemon )?championships?\b"),
     ("theme deck", r"\b(?:theme deck|deck exclusive)s?\b"), ("shadowless", r"\bshadowless\b"),
     ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b"), ("energy symbol", r"\benergy symbol\b"),
     ("exclusive", r"\bexclusive\b"), ("holo pattern", r"\b(?:sheen|mirror|confetti|galaxy|swirl) (?:holo|foil)"),
@@ -612,6 +633,7 @@ def _split_shared_name(offer_name, product_name) -> tuple:
     o, p = _plain(offer_name), _plain(product_name)
     base = re.split(r" ?[(\[]| - ", re.sub(_BALL.pattern + r" pattern\b", "(", o))[0]
     base = min([base] + [base[:m.start()].rstrip() for k, rx in _PRINT_MARKERS if k != "league" for m in rx.finditer(base)], key=len)
+    base = re.sub(r"(?<=[a-z0-9]) (?:pokemon )?league$", "", base)       # "Lusamine Pokemon League": aqui a liga é a impressão
     if re.search(r"\b(?:ball|league)\b", base) and re.match(re.escape(base) + r"(?![a-z0-9'])", p):
         return o[len(base):], p[len(base):], base
     return o, p, ""
@@ -624,25 +646,42 @@ def _offer_ref_markers(offer_name, offer_version, product_name) -> tuple:
 
 _CARD_NUMBER = r"(?:\d+|[a-z]{1,6}-?\d+)[a-z]?(?:/[a-z]*\d+)?"      # "8", "5/25", "SWSH020", "TG05/TG30": só entre parênteses ou após " - "
 
+_PART = re.compile(r"[(\[)\]]| - ")
+_LONE_SIGN = re.compile(r"(?:(?<=\bunown)|(?<=\bunown )|(?<=[(\[]))[!?](?=[\s)\]]|$)")      # "Unown [!]" × "Unown [?]"
+_PRINT_FILLER = frozenset({"pokemon", "promo", "promos", "holo", "holofoil", "foil", "pattern", "version", "card", "the", "and"})
+
 
 def _same_card_name(offer_name, offer_version, product_name) -> bool:
     """Mesmo nome de carta INTEIRO, fora número de coleção e impressão especial: "Pikachu" = "Pikachu - 5/25 (Staff)", mas não é
     "Flying Pikachu (Staff)" nem "Pikachu VMAX (Staff)". Dono, forma, tipo, número do nome ("Porygon 2") e letra ("Unown [A]")
-    contam; qualificador só do produto passa se a versão da oferta também o declara."""
+    contam; qualificador só do produto, mesmo ao lado da impressão ("Full Art Staff"), passa se a versão da oferta o declara."""
     declared = set(_WORDS.findall(_plain(offer_version)))
-
-    def key(text, known=frozenset()):
-        kept = []
-        for i, part in enumerate(re.split(r"[(\[)\]]| - ", text)):
-            part = {"!": "exclamation", "?": "question"}.get(part.strip(), part)      # "Unown [!]" × "Unown [?]"
-            words = set(_WORDS.findall(part))
-            if i and (re.fullmatch(_CARD_NUMBER, part.strip()) or print_markers(part) or words <= known):
-                continue
-            for rx in [p for _, p in _PRINT_MARKERS] + [_BALL]:
-                part = re.sub(rx.pattern + r"(?: pattern\b)?", " ", part)
-            kept.append(re.sub(r"(?<!\S)(?:\d+/\d+|0\d+)(?!\S)", " ", part))
-        return "".join(_WORDS.findall(" ".join(kept).replace("'", "")))       # "Porygon 2" = "Porygon2"
     o, p, base = _split_shared_name(offer_name, product_name)
+    o, p = (_LONE_SIGN.sub(lambda m: " exclamation " if m.group() == "!" else " question ", t) for t in (o, p))
+    head = _PART.split(o)[0].strip()
+
+    def qualifiers(text, known) -> str:
+        words = [w for w in text.split() if not re.fullmatch(_CARD_NUMBER, w) or re.fullmatch(r"\d+[oa]", w)]
+        return " ".join(w for w in _WORDS.findall(" ".join(words).replace("'", "")) if w not in known | _PRINT_FILLER)
+
+    def key(text, known=frozenset()) -> str:
+        kept, spans = [], [m.span() for rx in [rx for _, rx in _PRINT_MARKERS] + [_BALL] for m in rx.finditer(text)]
+        marked = "".join("\0" if any(x <= n < y for x, y in spans) else c for n, c in enumerate(text))
+        cuts = [(0, 0)] + [m.span() for m in _PART.finditer(text)] + [(len(text), len(text))]
+        for i, ((_, x), (y, _)) in enumerate(zip(cuts, cuts[1:])):
+            part, end = text[x:y], marked[x:y].find("\0")
+            bare = marked[x:y].replace("\0", " ")                                 # só a marca sai
+            if i and end >= 0:
+                bare = qualifiers(bare, known)
+            elif i and (re.fullmatch(_CARD_NUMBER, part.strip()) or set(_WORDS.findall(part)) <= known):
+                continue
+            elif end >= 0:                              # "Lusamine 4th Place Pokemon League": o nome acaba onde a marca começa
+                if known and head and part.startswith(head + " "):
+                    end = min(end, len(head))           # "Pikachu Full Art Staff" com "Full Art" declarado na oferta
+                if base or part[:end].strip():
+                    bare = bare[:end] + " " + qualifiers(bare[end:], known)
+            kept.append(re.sub(r"(?<!\S)(?:\d+/\d+|0\d+)(?!\S)", " ", bare))
+        return "".join(_WORDS.findall(" ".join(kept).replace("'", "")))       # "Porygon 2" = "Porygon2"
     a = key(o)
     return bool(a or base) and a in (key(p), key(p, declared))
 

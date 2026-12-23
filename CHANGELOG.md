@@ -22,6 +22,15 @@ mantido como narrativa adicional além dos commits.
 - **Colocação em português e espaço duplo:** "1º Lugar", "Primeiro Lugar" e "Top  4" são reconhecidos.
 - **"Eevee Master Ball Pattern" sem parênteses** volta a ser escolhida para a oferta Master Ball.
 - **Planilha processada:** a coluna `Alerta Versão` aparece qualquer que seja a decisão.
+- **Oferta barata sem preço no acabamento dela:** se a referência é de outra versão ou de outra carta, a oferta vai para
+  "Sem Ref Compatível" com o motivo, em vez de só entrar no contador do piso.
+- **Palavra ao lado da versão conta:** "Pikachu (Full Art Staff)" e "(VMAX Staff)" não valem mais por "Pikachu" Staff.
+- **Nidoran♀ e Nidoran♂ são cartas diferentes**, em qualquer grafia (♀, F, Female). Outros símbolos do nome (☆, δ, ◇,
+  Unown ! e ?) também contam.
+- **"1º Pokémon League"** vale como 1º lugar, mesmo sem a palavra "lugar". "1st Edition" continua sendo só edição.
+- **Versão sem parênteses:** "Lusamine 4th Place Pokemon League" e "Lusamine Cosmos Holo" são escolhidas no lugar da comum.
+- **"Porygon 2" Staff** encontra o preço de "Porygon2 (Staff)".
+- **Resumo do terminal (TOP 5):** a linha com dúvida de versão mostra `CONFERIR` e o motivo.
 
 ## 2026-12-22 — Menor anúncio, coleção nova e filtro de mais procuradas
 

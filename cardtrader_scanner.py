@@ -2634,7 +2634,7 @@ class TcgCsvFallbackProvider(PricingProvider):
         self.last_ref_data_at = self._dump_at()
         self.last_price_source = "tcgcsv"
         self.last_price_fetched_at = getattr(self, "_fetched_at", {}).get(set_code)
-        if chosen is not None and ct_variants.names_conflict(card_name, chosen.get("name")):
+        if chosen is not None and ct_variants.names_conflict(card_name, chosen.get("name"), self.offer_version):
             self.last_tcg_url = f"https://www.tcgplayer.com/product/{chosen['pid']}"
             chosen, why = None, self._name_conflict_reason(card_name, chosen.get("name"), collector_number)
         if chosen is None:
@@ -2650,6 +2650,7 @@ class TcgCsvFallbackProvider(PricingProvider):
             self._set_ref(ct_variants.Match(None, ct_variants.SEM_PRECO,
                                             f"produto '{chosen['name']}' encontrado sem preço", None), {}, offer,
                           hd.era_missing, rarity)
+            self.last_product_name = chosen.get("name") or ""
             return None
         self.last_normal_market = (variants.get("normal") or {}).get("market")
         om = ct_variants.match_offer(variants, first_edition, foil, rarity, ref_rarity=chosen.get("rarity"),
@@ -2705,7 +2706,7 @@ class TcgCsvFallbackProvider(PricingProvider):
         prod_rarity = (self.__dict__.get("_rarity_map") or {}).get(set_code, {}).get(key)
         gname = (self.__dict__.get("_group_name") or {}).get(set_code, {}).get(key)
         prod_name = (self.__dict__.get("_name_map") or {}).get(set_code, {}).get(key)
-        if ct_variants.names_conflict(card_name, prod_name):
+        if ct_variants.names_conflict(card_name, prod_name, self.offer_version):
             hd = ct_variants.holo_detection(rarity, set_released=rel, set_code=set_code)
             self._set_ref(ct_variants.Match(None, ct_variants.INCOMPATIVEL,
                                             self._name_conflict_reason(card_name, prod_name, collector_number), None),
@@ -3913,11 +3914,14 @@ class Scanner:
         return source_ok
 
     def _version_doubt(self, bulk, l: "Listing", market: Optional[float]) -> str:
-        """Por que o valor de mercado recém-consultado não serve para o piso: outra versão ou referência ambígua ("" = serve)."""
-        if market:
-            return ct_variants.print_mismatch_alert(l.card_name, l.version, self._pa(bulk, "last_product_name", str, ""))
+        """Por que a referência recém-consultada não serve para o piso: outra versão (com ou sem preço no acabamento da oferta),
+        ambígua ou de outra carta ("" = serve)."""
+        product = self._pa(bulk, "last_product_name", str, "")
+        alert = ct_variants.print_mismatch_alert(l.card_name, l.version, product) if market or product else ""
+        if market or alert:
+            return alert
         reason = self._pa(bulk, "last_ref_reason", str, "")
-        return reason if reason.startswith("referência ambígua") else ""
+        return reason if reason.startswith("referência ambígua") or " é outra carta na referência " in reason else ""
 
     def _costs(self) -> Costs:
         """Custos informativos (ct_economics). `--hub-fee` = taxa do Hub só p/ as colunas
@@ -5637,6 +5641,8 @@ def print_top_opportunities(opps_by_net, validated: bool = True) -> None:
         else:
             print(f"     CT: R${o.ct_price_brl:.2f} ({l.price_currency})  →  TCG: R${o.tcg_market_brl:.2f} (${o.tcg_market_usd:.2f})")
             print(f"     Margem: {o.margin_pct:.1%} bruta | {o.net_margin_pct:.1%} líquida{freight_suffix}  [não validado]")
+        if getattr(o, "version_alert", ""):
+            print(f"     CONFERIR: {o.version_alert}")
         print(f"     Seller: {l.seller_username} ({l.seller_user_type})")
         print(f"     Link: {l.cardtrader_url}\n")
 

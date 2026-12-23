@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 import cardtrader_postprocess as pp
+import cardtrader_scanner as sc
 import ct_variants as cv
 from test_piso_valor_de_mercado import _card, _funnel, _scan
 from test_revisao_2026_12_22 import _raw, _real_provider, _s
@@ -183,9 +184,9 @@ def test_ball_pattern_without_parentheses_wins_the_tie(ball):
 
 
 # ───────── Codex rodada 1: piso em US$ e planilha ─────────
-def _floor_scan(name, version, products, buy_usd=7, dear_usd=None):
+def _floor_scan(name, version, products, buy_usd=7, dear_usd=None, sub="Holofoil"):
     prov = _real_provider("asc", 1, "Set", "2025-01-17T00:00:00", [
-        {"pid": i, "name": n, "number": "001/100", "rarity": "Holo Rare", "prices": [["Holofoil", px]]}
+        {"pid": i, "name": n, "number": "001/100", "rarity": "Holo Rare", "prices": [[sub, px]] if px else []}
         for i, (n, px) in enumerate(products, 1)])
     prov.prefill_set = lambda *a, **k: True
     cards = [_card(name, "001", b) for b in (buy_usd, dear_usd) if b]
@@ -221,3 +222,187 @@ def test_floor_still_applies_when_the_reference_is_right():
 def test_processed_sheet_shows_the_version_alert_whatever_the_decision(alert):
     row = {"decisao": "PULAR", "porque": "margem", "card_name": "Pikachu", "card_number": "074", "alerta_versao": alert}
     assert pp._sheet_frame(pd.DataFrame([row]))["Alerta Versão"].tolist() == [alert]
+
+
+# ───────── Codex rodada 2: qualificador ao lado da impressão especial ─────────
+@pytest.mark.parametrize("version,product", [
+    ("Staff", "Pikachu (Full Art Staff)"), ("Staff", "Pikachu (VMAX Staff)"), ("Staff", "Pikachu [Staff VMAX]"), ("Staff", "Pikachu - Full Art Staff"),
+    ("Staff", "Pikachu VMAX Staff"), ("Full Art | Staff", "Pikachu (Full Art VMAX Staff)"), ("Cosmos Holo", "Pikachu (Full Art Cosmos Holo)"),
+    ("Master Ball", "Pikachu (VMAX Master Ball Pattern)"), ("State Championships", "Pikachu (City Championships)")])
+def test_qualifier_next_to_the_print_is_not_ignored(version, product):
+    assert _pick([product, "Snorlax"], "Pikachu", version)[0] is None
+    assert "nome da referência" in cv.print_mismatch_alert("Pikachu", version, product)
+
+
+@pytest.mark.parametrize("version,product", [
+    ("Full Art | Staff", "Pikachu (Full Art Staff)"), ("Full Art | Staff", "Pikachu Full Art Staff"), ("Staff Prerelease", "Pikachu (Staff Prerelease Promo)"),
+    ("Staff", "Pikachu (5/25 Staff)"), ("Staff", "Pikachu (Staff SWSH020)"), ("Staff", "Pikachu [Staff Promo]"), ("Cosmos", "Pikachu (Cosmos Holofoil)"),
+    ("World Championships | Staff", "Pikachu (2019 World Championships Staff)"), ("Staff | Pokemon League", "Pikachu [Staff] (Pokemon League)")])
+def test_declared_or_neutral_words_next_to_the_print_still_match(version, product):
+    assert _pick([product, "Pikachu"], "Pikachu", version) == (product, "")
+    assert cv.print_mismatch_alert("Pikachu", version, product) == ""
+
+
+@pytest.mark.parametrize("version,special", [
+    ("4th Place Pokemon League", "Lusamine 4th Place Pokemon League"), ("4º Lugar Pokémon League", "Lusamine Pokemon League 4th Place"),
+    ("Pokémon League", "Lusamine Pokemon League"), ("Cosmos Holo", "Lusamine Cosmos Holo"), ("Cosmos", "Lusamine Cosmos Holofoil"),
+    ("Cracked Ice Holo", "Lusamine Cracked Ice Holo"), ("World Championships", "Lusamine Pokemon World Championships"), ("Staff", "Lusamine Staff Promo")])
+def test_print_without_parentheses_wins_over_the_common_card(version, special):
+    assert _pick([special, "Lusamine"], "Lusamine", version) == (special, "")
+    assert cv.print_mismatch_alert("Lusamine", version, special) == "" == cv.print_mismatch_alert(special, version, special)
+    assert _pick([f"Dark {special}", "Lusamine"], "Lusamine", version)[0] == "Lusamine"
+
+
+@pytest.mark.parametrize("version", ["Pokemon League (1st)", "Pokemon League - First", "Pokemon League, 1º", "1ª Pokemon League"])
+@pytest.mark.parametrize("shape", ["Lusamine ({})", "Lusamine {}", "Lusamine [{}]", "Lusamine - {}"])
+def test_ordinal_split_from_the_tournament_by_punctuation(version, shape):
+    for same in ("Pokemon League (1.º)", "Pokemon League - Primeiro", "First Pokemon League"):
+        assert cv.print_mismatch_alert("Lusamine", version, shape.format(same)) == ""
+    for other in ("Pokemon League (4th)", "Pokemon League - 2º", "3rd Pokemon League"):
+        assert cv.print_mismatch_alert("Lusamine", version, shape.format(other))
+
+
+# ───────── Codex rodada 2: símbolos do nome ─────────
+_FEMALE, _MALE = ("Nidoran♀", "Nidoran F", "Nidoran ♀\ufe0f", "Nidoran (F)", "Nidoran Female"), ("Nidoran♂", "Nidoran M", "Nidoran [M]", "Nidoran Male")
+
+
+@pytest.mark.parametrize("offer,other", [(f, m) for f in _FEMALE for m in _MALE] + [(m, f) for f in _FEMALE for m in _MALE])
+def test_nidoran_female_and_male_are_different_cards(offer, other):
+    assert cv.names_conflict(offer, other) is True is cv.names_conflict(offer, f"{other} (Staff)", "Staff")
+    assert "nome da referência" in cv.print_mismatch_alert(offer, "Staff", f"{other} (Staff)")
+    assert _pick([f"{other} (Staff)", "Snorlax"], offer, "Staff")[0] is None
+
+
+@pytest.mark.parametrize("group", [_FEMALE, _MALE])
+def test_same_nidoran_in_any_spelling_matches(group):
+    for offer in group:
+        for ref in group:
+            assert cv.names_conflict(offer, ref) is False is cv.names_conflict(offer, f"{ref} (Staff)", "Staff")
+            assert _pick([f"{ref} (Staff)", "Snorlax"], offer, "Staff") == (f"{ref} (Staff)", "")
+            assert cv.print_mismatch_alert(offer, "Staff", f"{ref} (Staff)") == ""
+
+
+@pytest.mark.parametrize("offer,product,same", [
+    ("Unown !", "Unown ? (Staff)", False), ("Unown [!]", "Unown (? Staff)", False), ("Unown", "Unown! (Staff)", False), ("Unown !", "Unown [!] (Staff)", True),
+    ("Pikachu ☆", "Pikachu (Staff)", False), ("Pikachu ☆", "Pikachu Star (Staff)", True), ("Pikachu δ", "Pikachu (Staff)", False),
+    ("Pikachu δ Delta Species", "Pikachu (Delta Species) (Staff)", True), ("Lele ◇", "Lele (Staff)", False), ("Lele ◇", "Lele Prism Star (Staff)", True)])
+def test_other_name_symbols_are_kept(offer, product, same):
+    assert (cv.print_mismatch_alert(offer, "Staff", product) == "") is same
+    assert (_pick([product, "Snorlax"], offer, "Staff")[0] == product) is same
+
+
+def test_provider_never_prices_one_nidoran_with_the_other():
+    p, l = _staff_ask("Nidoran♀", "", ["Nidoran M"])
+    assert _s()._ask(p, l) is None and p.last_ref_status == cv.INCOMPATIVEL and "outra carta" in p.last_ref_reason
+    p, l = _staff_ask("Nidoran♀", "", ["Nidoran F"])
+    assert _s()._ask(p, l) == 91.0
+
+
+# ───────── Codex rodada 2: colocação ─────────
+_SPELLINGS = {
+    "1st place": ("1st Place", "First Place", "1st-Place", "1stPlace", "1º Lugar", "1ª Lugar", "1° Lugar", "1.º Lugar", "1 Lugar", "1ºLugar", "Primeiro Lugar", "Primeira Lugar"),
+    "2nd place": ("2nd Place", "Second Place", "2nd-Place", "2ndPlace", "2º Lugar", "2ª Lugar", "2° Lugar", "2.º Lugar", "2 Lugar", "2ºLugar", "Segundo Lugar", "Segunda Lugar"),
+    "3rd place": ("3rd Place", "Third Place", "3rd-Place", "3rdPlace", "3º Lugar", "3ª Lugar", "3° Lugar", "3.º Lugar", "3 Lugar", "3ºLugar", "Terceiro Lugar", "Terceira Lugar"),
+    "4th place": ("4th Place", "Fourth Place", "4th-Place", "4thPlace", "4º Lugar", "4ª Lugar", "4° Lugar", "4.º Lugar", "4 Lugar", "4ºLugar", "Quarto Lugar", "Quarta Lugar")}
+_ORDINALS = {
+    "1st place": ("1º", "1ª", "1°", "1.º", "1st", "First", "Primeiro"), "2nd place": ("2º", "2ª", "2°", "2.º", "2nd", "Second", "Segundo"),
+    "3rd place": ("3º", "3ª", "3°", "3.º", "3rd", "Third", "Terceiro"), "4th place": ("4º", "4ª", "4°", "4.º", "4th", "Fourth", "Quarto")}
+
+
+@pytest.mark.parametrize("mark,spelling", [(m, s) for m, group in _SPELLINGS.items() for s in group])
+def test_every_place_spelling_has_its_own_mark_and_equals_the_canonical_one(mark, spelling):
+    assert cv.print_markers(spelling) == {mark} == cv.print_markers(mark)
+    canonical = f"Lusamine ({mark.title()})"
+    assert cv.print_mismatch_alert("Lusamine", spelling, canonical) == "" == cv.print_mismatch_alert("Lusamine", mark, f"Lusamine ({spelling})")
+    assert _pick([canonical, "Lusamine"], "Lusamine", spelling) == (canonical, "")
+
+
+@pytest.mark.parametrize("mark,ordinal", [(m, o) for m, group in _ORDINALS.items() for o in group])
+def test_ordinal_next_to_the_tournament_is_a_placement(mark, ordinal):
+    for text in (f"{ordinal} Pokémon League", f"{ordinal} - League", f"Pokémon League {ordinal}", f"Pokémon League ({ordinal})", f"{ordinal} Pokemon League | Staff"):
+        assert cv.print_markers(text) - {"staff"} == {mark, "league"}, text
+    version, right = f"{ordinal} Pokémon League", f"Lusamine ({mark.title()} Pokemon League)"
+    assert cv.print_mismatch_alert("Lusamine", version, right) == ""
+    assert _pick([right, "Lusamine"], "Lusamine", version) == (right, "")
+    assert _pick([f"Lusamine {ordinal} Pokemon League", "Lusamine"], "Lusamine", version)[0] == f"Lusamine {ordinal} Pokemon League"
+    for other in _ORDINALS:
+        if other != mark:
+            for ref in (f"Lusamine ({_ORDINALS[other][0]} Pokémon League)", f"Lusamine {other} Pokemon League"):
+                assert mark in cv.print_mismatch_alert("Lusamine", version, ref) and other in cv.print_mismatch_alert("Lusamine", version, ref)
+                assert _pick([ref, "Snorlax"], "Lusamine", version)[0] is None
+    # colocação declarada só de um lado
+    assert mark in cv.print_mismatch_alert("Lusamine", version, "Lusamine (Pokemon League)")
+    assert mark in cv.print_mismatch_alert("Lusamine", "Pokemon League", f"Lusamine ({version})")
+
+
+@pytest.mark.parametrize("text", ["1st Edition", "First Edition", "1st Edition Pokemon League", "Pokemon League 1st Edition", "1ª Edição Pokemon League",
+                                  "Pokemon League 4th Anniversary", "First Partner Pack", "Pokemon League 4", "Championships 2019"])
+def test_first_edition_is_not_a_placement(text):
+    assert not any("place" in m for m in cv.print_markers(text))
+
+
+@pytest.mark.parametrize("version,mark", [("1º World Championships 2019", "1st place"), ("2nd Regional Championship", "2nd place"), ("3º Torneio Regional", "3rd place"), ("4th National Championships", "4th place")])
+def test_ordinal_with_other_tournaments(version, mark):
+    assert mark in cv.print_markers(version)
+
+
+# ───────── Codex rodada 2: guarda de nome do provedor ─────────
+def _staff_ask(name, version, products):
+    p = _real_provider("pre", 23821, "SV: Prismatic Evolutions", "2025-01-17T00:00:00", [
+        {"pid": i, "name": n, "number": "074/131", "rarity": "Common", "prices": [["Normal", 90.0 + i]]} for i, n in enumerate(products, 1)])
+    l = _s()._parse_listing(_raw("", collector_number="074"), {117903: {
+        "name": name, "version": version, "fixed_properties": {"pokemon_rarity": "Common"}}})
+    l.set_code = "pre"
+    return p, l
+
+
+@pytest.mark.parametrize("others", [[], ["Snorlax"], ["Porygon2"]])
+@pytest.mark.parametrize("offer,version,product", [
+    ("Porygon 2", "Staff", "Porygon2 (Staff)"), ("Porygon2", "Staff", "Porygon 2 (Staff)"), ("Porygon 2", "Staff", "Porygon2 - 074/131 [Staff]"),
+    ("Porygon 2", "Staff", "Porygon2 Staff"), ("Porygon 2", "4º Pokémon League", "Porygon2 4th Place Pokemon League")])
+def test_provider_prices_the_same_card_with_the_number_glued_or_not(offer, version, product, others):
+    p, l = _staff_ask(offer, version, [product] + others)
+    assert _s()._ask(p, l) == 91.0 and p.last_product_name == product
+    assert cv.print_mismatch_alert(l.card_name, l.version, p.last_product_name) == ""
+
+
+def test_provider_still_rejects_another_card():
+    for name, product in [("Snorlax", "Porygon2 (Staff)"), ("Dark Blastoise", "Dark Charizard (Staff)")]:
+        p, l = _staff_ask(name, "Staff", [product])
+        assert _s()._ask(p, l) is None and "outra carta" in p.last_ref_reason
+
+
+# ───────── Codex rodada 2: piso com referência sem o acabamento, e resumo do terminal ─────────
+@pytest.mark.parametrize("version,products,why", [
+    ("Staff", [("Pikachu", 3.0)], "a oferta é da versão especial staff"),
+    ("Staff", [("Pikachu", 3.0), ("Snorlax", 3.0)], "a oferta é da versão especial staff"),
+    ("Staff", [("Pikachu", None), ("Snorlax", 3.0)], "a oferta é da versão especial staff"),
+    ("", [("Pikachu (Staff)", 3.0)], "a referência é da versão especial staff"),
+    ("Staff", [("Flying Pikachu (Staff)", 3.0)], "nome da referência"), ("", [("Snorlax", 3.0)], "outra carta")])
+@pytest.mark.parametrize("dear", [None, 20])
+def test_cheap_offer_without_the_finish_in_a_doubtful_reference_goes_to_individual_check(version, products, why, dear):
+    s, opps = _floor_scan("Pikachu", version, products, dear_usd=dear, sub="Normal")
+    rows = s.__dict__.get("noref_rows") or []
+    assert opps == [] and len(rows) == 1 and why in rows[0]["motivo"] and rows[0]["ct_price_brl"] == 35.0
+    assert not s.stats.get("listings_baratas_sem_mercado") and _funnel(s.stats) == s.stats["listings_fetched"]
+
+
+@pytest.mark.parametrize("version,product", [("Staff", "Pikachu (Staff)"), ("", "Pikachu")])
+def test_right_reference_without_the_finish_is_still_counted_as_before(version, product):
+    s, opps = _floor_scan("Pikachu", version, [(product, 3.0)], sub="Normal")
+    assert opps == [] and not s.__dict__.get("noref_rows") and s.stats["listings_baratas_sem_mercado"] == 1
+
+
+@pytest.mark.parametrize("live", [None, 30.0])
+def test_terminal_summary_shows_the_version_alert_only_when_there_is_one(capsys, live):
+    o = _opp_for("Flying Pikachu (Staff)")
+    if live:
+        o.validation_status, o.live_price_brl, o.markup_tier = "ok", live, "x"
+        o.real_lucro_brl, o.real_margin_pct, o.real_net_margin_pct = 5.0, 0.5, 0.4
+    sc.print_top_opportunities([o])
+    out = capsys.readouterr().out
+    assert "CONFERIR" in out and o.version_alert in out and "Margem" in out and f"{o.tcg_market_usd:.2f}" in out
+    for quiet in ("", None):
+        o.version_alert = quiet
+        sc.print_top_opportunities([o])
+        assert "CONFERIR" not in capsys.readouterr().out
