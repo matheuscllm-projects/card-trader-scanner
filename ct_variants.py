@@ -493,7 +493,8 @@ def resolve_candidates(cands: list, card_name, collector_number, version: str = 
     # impressão especial DECLARADA na oferta ("Master Ball") e UM só produto com exatamente essa impressão e o mesmo nome
     mine = print_markers(version) and print_markers(card_name, version)
     if mine:
-        same = [c for c in cands if print_markers(c.get("name")) == mine and set(_name_core(card_name)) <= set(_name_core(c.get("name")))]
+        same = [c for c in cands if print_markers(c.get("name")) == mine and set(_name_core(card_name)) <= set(_name_core(c.get("name")))
+                and _same_card_name(card_name, c.get("name"))]
         if len(same) == 1 and ("/" not in str(collector_number or "")
                                or _full_number(same[0].get("number")) == _full_number(collector_number)):
             return same[0], ""
@@ -574,7 +575,14 @@ _PRINT_MARKERS = (
     ("staff", r"\bstaff\b"), ("prerelease", r"\bpre-?\s?release\b"), ("stamp", r"\bstamp(?:ed)?\b"),
     ("cosmos", r"\bcosmos\b"), ("cracked ice", r"\bcracked ice\b"), ("non-holo", r"\bnon[\s-]*holo\w*"),
     ("jumbo", r"\b(?:jumbo|oversized?)\b"), ("league", r"\bleague\b"), ("winner", r"\bwinner\b"),
-    ("place", r"\b(?:1st|2nd|3rd|4th|first|second|third|fourth) place\b"), ("championship", r"\bchampionships?\b"),
+    # colocação: cada uma é outro produto, com outro preço ("4th Place" nunca vale por "1st Place")
+    ("1st place", r"\b(?:1st|first)[\s-]*place\b"), ("2nd place", r"\b(?:2nd|second)[\s-]*place\b"),
+    ("3rd place", r"\b(?:3rd|third)[\s-]*place\b"), ("4th place", r"\b(?:4th|fourth)[\s-]*place\b"),
+    ("champion", r"\bchampion\b(?!')"), ("finalist", r"(?<!semi)(?<!semi[\s-])(?<!quarter)(?<!quarter[\s-])\bfinalist\b"),
+    ("semi-finalist", r"\bsemi[\s-]?finalist\b"), ("quarter-finalist", r"\bquarter[\s-]?finalist\b"),
+    ("top 4", r"\btop[\s-]?(?:4|four)\b"), ("top 8", r"\btop[\s-]?(?:8|eight)\b"),
+    ("top 16", r"\btop[\s-]?(?:16|sixteen)\b"), ("top 32", r"\btop[\s-]?(?:32|thirty[\s-]?two)\b"),
+    ("championship", r"\bchampionships?\b"),
     ("theme deck", r"\b(?:theme deck|deck exclusive)s?\b"), ("shadowless", r"\bshadowless\b"),
     ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b"), ("energy symbol", r"\benergy symbol\b"),
     ("exclusive", r"\bexclusive\b"), ("holo pattern", r"\b(?:sheen|mirror|confetti|galaxy|swirl) (?:holo|foil)"),
@@ -587,6 +595,20 @@ _BALL = re.compile(r"\b(poke|master|great|ultra|love|friend|quick|dusk|premier) 
 def print_markers(*texts) -> set:
     t = " ".join(_ascii_lower(x) for x in texts)
     return {k for k, p in _PRINT_MARKERS if p.search(t)} | {f"{m} ball" for m in _BALL.findall(t)}
+
+
+def _same_card_name(offer_name, product_name) -> bool:
+    """Mesmo nome de carta INTEIRO, fora número e impressão especial: "Pikachu" = "Pikachu - 5/25 (Staff)", mas não é
+    "Flying Pikachu (Staff)" nem "Pikachu VMAX (Staff)". Dono, forma e tipo contam."""
+    def words(name, drop_marks=False):
+        head, *rest = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", _ascii_lower(name)).split(" - ")
+        t = " ".join([head] + [x for x in rest if not re.search(r"\d", x) and not print_markers(x)])
+        t = re.sub(r"(?<!\S)\d+(?:/\d+)?(?!\S)", " ", t)
+        for p in ([p for _, p in _PRINT_MARKERS] + [_BALL]) if drop_marks else ():
+            t = p.sub(" ", t)
+        return _WORDS.findall(t.replace("'", ""))
+    a, b = words(offer_name), words(product_name)
+    return bool(a) and (a == b or a == words(product_name, True) or (words(offer_name, True) or a) == words(product_name, True))
 
 
 def print_mismatch_alert(offer_name, offer_version, product_name) -> str:

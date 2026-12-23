@@ -4,6 +4,14 @@ Mudanças cumulativas do `cardtrader_scanner.py` + `cardtrader_postprocess.py`.
 Sob git desde 2026-05-13 (`matheus-tcg/card-trader-scanner`); CHANGELOG
 mantido como narrativa adicional além dos commits.
 
+## 2026-12-23 — Preço de outra carta em promos (Staff e colocação em torneio)
+
+- **Nome de outra carta:** quando há vários produtos possíveis, "Pikachu" Staff não pega mais o preço de "Flying Pikachu
+  (Staff)" (nem "Blastoise" o de "Dark Blastoise"). O nome precisa ser o da mesma carta; na dúvida, a oferta vai para
+  "Sem Ref Compatível" ou sai com alerta.
+- **Colocação em torneio:** 1º, 2º, 3º e 4º lugar, Champion, Finalist, Semi/Quarter-Finalist e Top 4/8/16/32 são produtos
+  diferentes. Colocação diferente, ou declarada só de um lado → `Alerta Versão` e REVISAR.
+
 ## 2026-12-22 — Menor anúncio, coleção nova e filtro de mais procuradas
 
 - **Menor anúncio do TCGplayer** (já vinha no download, era ignorado): igual ou abaixo da compra, ou acima do dobro do
