@@ -3866,8 +3866,10 @@ class Scanner:
         US$ 7 que vale US$ 30 segue. Só a oferta com compra abaixo do piso precisa ser conferida aqui (com compra acima e
         mercado abaixo a margem é negativa: segue visível, nunca é COMPRA). A conferência usa SÓ o tcgcsv, que já traz o
         set inteiro em um lote; a pokemontcg.io custaria uma consulta por carta barata. Quem não passa sai do funil
-        CONTADO: mercado abaixo do piso, ou sem valor de mercado para conferir. Devolve False quando o tcgcsv falhou
+        CONTADO: mercado abaixo do piso, ou sem valor de mercado para conferir. Se a referência é de outra versão (ou ambígua),
+        o valor dela não prova nada: a oferta vai para a conferência individual ("Sem Ref Compatível"). Devolve False quando o tcgcsv falhou
         (rede), para o set não sair como completo sem ter sido avaliado."""
+        self._floor_review = 0
         cheap = [uid for uid, l in best_by_uid.items() if self._under_floor(l)]
         if not cheap:
             return True
@@ -3876,16 +3878,21 @@ class Scanner:
         ready = bulk is not None and bulk.prefill_set(
             exp_code, self._ptcg_setcodes_for(exp_code), best_by_uid[cheap[0]].set_name or exp_name)
         source_ok = bool(ready) or bulk is None or getattr(bulk, "last_prefill_status", None) != "fetch_failed"
-        kept = below = unknown = 0
+        kept = below = unknown = review = 0
         for uid in cheap:
-            market = None
+            market, doubt = None, ""
             if ready:
                 try:
                     market = self._ask(bulk, best_by_uid[uid])
+                    doubt = self._version_doubt(bulk, best_by_uid[uid], market)
                 except Exception as e:  # noqa: BLE001 — uma carta não derruba o set; ela sai contada como não conferida
                     log.debug(f"  piso: tcgcsv falhou em {best_by_uid[uid].card_name}: {e!r}")
             if market and market >= self.min_price_usd:
                 kept += 1
+                continue
+            if doubt:
+                self._record_noref(exp_code, best_by_uid.pop(uid), bulk, status=ct_variants.INCOMPATIVEL, reason=doubt)
+                review += 1
                 continue
             costlier = (self.__dict__.get("_floor_alt") or {}).get(uid)
             if not market and costlier is not None:
@@ -3900,8 +3907,17 @@ class Scanner:
         self._count("listings_mercado_abaixo_piso", below)
         self._count("listings_baratas_sem_mercado", unknown)
         log.info(f"  piso US$ {self.min_price_usd:g} no valor de mercado: {len(cheap)} ofertas com compra abaixo dele → "
-                 f"{kept} seguem, {below} com mercado abaixo do piso, {unknown} sem valor de mercado para conferir")
+                 f"{kept} seguem, {below} com mercado abaixo do piso, {unknown} sem valor de mercado para conferir, "
+                 f"{review} para conferência individual (versão da referência diferente ou ambígua)")
+        self._floor_review = review
         return source_ok
+
+    def _version_doubt(self, bulk, l: "Listing", market: Optional[float]) -> str:
+        """Por que o valor de mercado recém-consultado não serve para o piso: outra versão ou referência ambígua ("" = serve)."""
+        if market:
+            return ct_variants.print_mismatch_alert(l.card_name, l.version, self._pa(bulk, "last_product_name", str, ""))
+        reason = self._pa(bulk, "last_ref_reason", str, "")
+        return reason if reason.startswith("referência ambígua") else ""
 
     def _costs(self) -> Costs:
         """Custos informativos (ct_economics). `--hub-fee` = taxa do Hub só p/ as colunas
@@ -4388,7 +4404,7 @@ class Scanner:
         # skip-list) de FALHA OPERACIONAL ("fetch_failed": rede/5xx → tentar de
         # novo). Em ambos os casos os listings ficam registrados (aba "Sem preço").
         all_listings = list(best_by_uid.values())
-        self._set_total = len(all_listings)
+        self._set_total = len(all_listings) + self._floor_review      # as da conferência individual já estão contadas no set
         self._set_all = all_listings
         if isinstance(self.pricing, TcgCsvFallbackProvider) and best_by_uid:
             first_listing = all_listings[0]

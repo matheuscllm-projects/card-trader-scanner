@@ -808,7 +808,8 @@ def _sales_text(v, truncado) -> str:
     return f"{'≥' if truncado is True or truncado == 'desconhecido' else ''}{int(n)}"
 
 
-_SHEET_COLS = ["decisao", "porque", "ref_age_dias", "ref_desatualizada", "ref_swap", "ref_inferido", "chase_tier", "fundamental_score",
+_SHEET_COLS = ["decisao", "porque", "ref_age_dias", "ref_desatualizada", "ref_swap", "ref_inferido", "alerta_versao", "chase_tier",
+               "fundamental_score",
                "dh_score",  # 2ª opinião DoubleHolo (só se --doubleholo; senão ausente)
                "pc_median_usd", "pc_n_sales", "pc_url",  # Ref PC (só se --pc-refs)
                "pc_status", "pc_motivo", "edicao", "acabamento",
@@ -819,7 +820,7 @@ _SHEET_COLS = ["decisao", "porque", "ref_age_dias", "ref_desatualizada", "ref_sw
                "pc_vendas_30d", "pc_vendas_90d", "pc_valor_90d_usd", "pc_ultima_venda",
                "validation_status", "seller", "link_ct", "link_tcg"]
 _SHEET_RENAME = {
-    "decisao": "Decisão", "porque": "Porque", "chase_tier": "Chase Tier (info)",
+    "decisao": "Decisão", "porque": "Porque", "alerta_versao": "Alerta Versão", "chase_tier": "Chase Tier (info)",
     "fundamental_score": "Score", "dh_score": "DH", "set_code": "Set", "card_name": "Carta",
     "pc_median_usd": "Ref PC (US$)", "pc_n_sales": "PC Nº Vendas", "pc_url": "Link PC",
     "pc_status": "PC Status", "pc_motivo": "PC Motivo", "edicao": "Edição", "acabamento": "Acabamento",

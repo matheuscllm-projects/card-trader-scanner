@@ -14,6 +14,14 @@ mantido como narrativa adicional além dos commits.
 - **Único produto possível com outro nome:** se "Pikachu" Staff só encontra "Flying Pikachu (Staff)", o preço continua na
   linha, mas agora com `Alerta Versão` ("o nome da referência é diferente do da oferta") e REVISAR. Só vale quando os dois
   lados têm a mesma impressão especial; carta comum não muda.
+- **Piso de US$ 10 não esconde mais a dúvida:** oferta barata cuja referência é de outra versão (ou ambígua) não some no
+  contador do piso; vai para "Sem Ref Compatível", com o motivo. Com a referência certa, o piso vale como antes.
+- **Número e letra do nome contam:** Porygon × Porygon 2 e Unown [A] × Unown [B] são cartas diferentes. Só o número de
+  coleção e a impressão especial são ignorados. Qualificador só da referência, como "(Full Art)", também gera alerta.
+- **Carta cujo nome parece versão:** a Poké Ball na versão Poké Ball não pega mais o preço da Poké Ball comum.
+- **Colocação em português e espaço duplo:** "1º Lugar", "Primeiro Lugar" e "Top  4" são reconhecidos.
+- **"Eevee Master Ball Pattern" sem parênteses** volta a ser escolhida para a oferta Master Ball.
+- **Planilha processada:** a coluna `Alerta Versão` aparece qualquer que seja a decisão.
 
 ## 2026-12-22 — Menor anúncio, coleção nova e filtro de mais procuradas
 

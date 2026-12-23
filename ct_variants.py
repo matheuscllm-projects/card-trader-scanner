@@ -491,10 +491,9 @@ def resolve_candidates(cands: list, card_name, collector_number, version: str = 
     if n <= 1:
         return (cands[0] if cands else None), ""
     # impressão especial DECLARADA na oferta ("Master Ball") e UM só produto com exatamente essa impressão e o mesmo nome
-    mine = print_markers(version) and print_markers(card_name, version)
-    if mine:
-        same = [c for c in cands if print_markers(c.get("name")) == mine and set(_name_core(card_name)) <= set(_name_core(c.get("name")))
-                and _same_card_name(card_name, c.get("name"))]
+    if print_markers(version):
+        marks = [(c, *_offer_ref_markers(card_name, version, c.get("name"))) for c in cands]
+        same = [c for c, mine, ref in marks if mine == ref and _same_card_name(card_name, version, c.get("name"))]
         if len(same) == 1 and ("/" not in str(collector_number or "")
                                or _full_number(same[0].get("number")) == _full_number(collector_number)):
             return same[0], ""
@@ -568,6 +567,11 @@ def names_conflict(offer_name, product_name) -> bool:
     return ja != jb and difflib.SequenceMatcher(None, ja, jb).ratio() < 0.86     # 1 letra de diferença = grafia
 
 
+def _place(english: str, digit: str, portuguese: str) -> str:
+    """"1st Place", "First Place", "1º Lugar", "1ª/1° Lugar" (o sinal já virou o/a/nada), "Primeiro Lugar"."""
+    return rf"\b(?:(?:{english})[\s-]*place|(?:{digit}\.?[oa]?|{portuguese}[oa])[\s-]*lugar)\b"
+
+
 # ─── Revisão 2026-12-22: impressão especial (mesmo nº, preço muito diferente) ─
 # O blueprint da CardTrader diz a impressão em `version`; o produto do TCGplayer, no nome ("Pikachu (Staff)"). Só grafias
 # inequívocas; marca presente em UM dos lados = a referência pode ser de outra impressão. Só sinaliza (REVISAR).
@@ -576,8 +580,8 @@ _PRINT_MARKERS = (
     ("cosmos", r"\bcosmos\b"), ("cracked ice", r"\bcracked ice\b"), ("non-holo", r"\bnon[\s-]*holo\w*"),
     ("jumbo", r"\b(?:jumbo|oversized?)\b"), ("league", r"\bleague\b"), ("winner", r"\bwinner\b"),
     # colocação: cada uma é outro produto, com outro preço ("4th Place" nunca vale por "1st Place")
-    ("1st place", r"\b(?:1st|first)[\s-]*place\b"), ("2nd place", r"\b(?:2nd|second)[\s-]*place\b"),
-    ("3rd place", r"\b(?:3rd|third)[\s-]*place\b"), ("4th place", r"\b(?:4th|fourth)[\s-]*place\b"),
+    ("1st place", _place("1st|first", "1", "primeir")), ("2nd place", _place("2nd|second", "2", "segund")),
+    ("3rd place", _place("3rd|third", "3", "terceir")), ("4th place", _place("4th|fourth", "4", "quart")),
     ("champion", r"\bchampion\b(?!')"), ("finalist", r"(?<!semi)(?<!semi[\s-])(?<!quarter)(?<!quarter[\s-])\bfinalist\b"),
     ("semi-finalist", r"\bsemi[\s-]?finalist\b"), ("quarter-finalist", r"\bquarter[\s-]?finalist\b"),
     ("top 4", r"\btop[\s-]?(?:4|four)\b"), ("top 8", r"\btop[\s-]?(?:8|eight)\b"),
@@ -592,34 +596,66 @@ _PRINT_MARKERS = tuple((k, re.compile(p)) for k, p in _PRINT_MARKERS)
 _BALL = re.compile(r"\b(poke|master|great|ultra|love|friend|quick|dusk|premier) ?ball\b")
 
 
+def _plain(text) -> str:
+    """Minúsculas sem acento, um espaço só, e "Pokeball" = "Poke Ball"."""
+    return _BALL.sub(r"\1 ball", " ".join(_ascii_lower(text).split()))
+
+
 def print_markers(*texts) -> set:
-    t = " ".join(_ascii_lower(x) for x in texts)
+    t = _plain(" ".join(str(x or "") for x in texts))
     return {k for k, p in _PRINT_MARKERS if p.search(t)} | {f"{m} ball" for m in _BALL.findall(t)}
 
 
-def _same_card_name(offer_name, product_name) -> bool:
-    """Mesmo nome de carta INTEIRO, fora número e impressão especial: "Pikachu" = "Pikachu - 5/25 (Staff)", mas não é
-    "Flying Pikachu (Staff)" nem "Pikachu VMAX (Staff)". Dono, forma e tipo contam."""
-    def words(name, drop_marks=False):
-        head, *rest = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", _ascii_lower(name)).split(" - ")
-        t = " ".join([head] + [x for x in rest if not re.search(r"\d", x) and not print_markers(x)])
-        t = re.sub(r"(?<!\S)\d+(?:/\d+)?(?!\S)", " ", t)
-        for p in ([p for _, p in _PRINT_MARKERS] + [_BALL]) if drop_marks else ():
-            t = p.sub(" ", t)
-        return _WORDS.findall(t.replace("'", ""))
-    a, b = words(offer_name), words(product_name)
-    return bool(a) and (a == b or a == words(product_name, True) or (words(offer_name, True) or a) == words(product_name, True))
+def _split_shared_name(offer_name, product_name) -> tuple:
+    """(oferta, produto, nome comum). "Poke Ball" e "Pokemon League Headquarters" são nomes de carta: quando os dois lados
+    começam por eles, saem do texto para não valer como impressão especial. "Poke Ball Pattern" é sempre impressão."""
+    o, p = _plain(offer_name), _plain(product_name)
+    base = re.split(r" ?[(\[]| - ", re.sub(_BALL.pattern + r" pattern\b", "(", o))[0]
+    base = min([base] + [base[:m.start()].rstrip() for k, rx in _PRINT_MARKERS if k != "league" for m in rx.finditer(base)], key=len)
+    if re.search(r"\b(?:ball|league)\b", base) and re.match(re.escape(base) + r"(?![a-z0-9'])", p):
+        return o[len(base):], p[len(base):], base
+    return o, p, ""
+
+
+def _offer_ref_markers(offer_name, offer_version, product_name) -> tuple:
+    o, p, _ = _split_shared_name(offer_name, product_name)
+    return print_markers(o, offer_version), print_markers(p)
+
+
+_CARD_NUMBER = r"(?:\d+|[a-z]{1,6}-?\d+)[a-z]?(?:/[a-z]*\d+)?"      # "8", "5/25", "SWSH020", "TG05/TG30": só entre parênteses ou após " - "
+
+
+def _same_card_name(offer_name, offer_version, product_name) -> bool:
+    """Mesmo nome de carta INTEIRO, fora número de coleção e impressão especial: "Pikachu" = "Pikachu - 5/25 (Staff)", mas não é
+    "Flying Pikachu (Staff)" nem "Pikachu VMAX (Staff)". Dono, forma, tipo, número do nome ("Porygon 2") e letra ("Unown [A]")
+    contam; qualificador só do produto passa se a versão da oferta também o declara."""
+    declared = set(_WORDS.findall(_plain(offer_version)))
+
+    def key(text, known=frozenset()):
+        kept = []
+        for i, part in enumerate(re.split(r"[(\[)\]]| - ", text)):
+            part = {"!": "exclamation", "?": "question"}.get(part.strip(), part)      # "Unown [!]" × "Unown [?]"
+            words = set(_WORDS.findall(part))
+            if i and (re.fullmatch(_CARD_NUMBER, part.strip()) or print_markers(part) or words <= known):
+                continue
+            for rx in [p for _, p in _PRINT_MARKERS] + [_BALL]:
+                part = re.sub(rx.pattern + r"(?: pattern\b)?", " ", part)
+            kept.append(re.sub(r"(?<!\S)(?:\d+/\d+|0\d+)(?!\S)", " ", part))
+        return "".join(_WORDS.findall(" ".join(kept).replace("'", "")))       # "Porygon 2" = "Porygon2"
+    o, p, base = _split_shared_name(offer_name, product_name)
+    a = key(o)
+    return bool(a or base) and a in (key(p), key(p, declared))
 
 
 def print_mismatch_alert(offer_name, offer_version, product_name) -> str:
     """Impressão especial só de um lado, ou a mesma nos dois com nome de carta diferente; "" = nada a apontar."""
-    offer, ref = print_markers(offer_name, offer_version), print_markers(product_name)
+    offer, ref = _offer_ref_markers(offer_name, offer_version, product_name)
     out = []
     if offer - ref:
         out.append(f"a oferta é da versão especial {', '.join(sorted(offer - ref))} e a referência não")
     if ref - offer:
         out.append(f"a referência é da versão especial {', '.join(sorted(ref - offer))} e a oferta não")
-    if offer & ref and not _same_card_name(offer_name, product_name):   # "Pikachu" Staff × "Flying Pikachu (Staff)"
+    if offer & ref and not _same_card_name(offer_name, offer_version, product_name):   # "Pikachu" Staff × "Flying Pikachu (Staff)"
         out.append(f"o nome da referência é diferente do da oferta ('{offer_name}' × '{product_name}')")
     return "; ".join(out)
 
