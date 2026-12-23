@@ -11,6 +11,9 @@ mantido como narrativa adicional além dos commits.
   "Sem Ref Compatível" ou sai com alerta.
 - **Colocação em torneio:** 1º, 2º, 3º e 4º lugar, Champion, Finalist, Semi/Quarter-Finalist e Top 4/8/16/32 são produtos
   diferentes. Colocação diferente, ou declarada só de um lado → `Alerta Versão` e REVISAR.
+- **Único produto possível com outro nome:** se "Pikachu" Staff só encontra "Flying Pikachu (Staff)", o preço continua na
+  linha, mas agora com `Alerta Versão` ("o nome da referência é diferente do da oferta") e REVISAR. Só vale quando os dois
+  lados têm a mesma impressão especial; carta comum não muda.
 
 ## 2026-12-22 — Menor anúncio, coleção nova e filtro de mais procuradas
 

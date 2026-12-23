@@ -48,6 +48,42 @@ def test_provider_never_prices_staff_pikachu_with_flying_pikachu():
     assert "staff" in cv.print_mismatch_alert(l.card_name, l.version, p.last_product_name)
 
 
+def _opp_for(product, name="Pikachu", version="Staff"):
+    """Oferta → provedor (único candidato no número) → linha do relatório."""
+    p = _real_provider("pre", 23821, "SV: Prismatic Evolutions", "2025-01-17T00:00:00", [
+        {"pid": 1, "name": product, "number": "074/131", "rarity": "Common", "prices": [["Normal", 90.0]]}])
+    s = _s()
+    s.threshold, s.keep_all_priced, s.chase_only = 0.30, True, False
+    s.stats.update(tcg_price_found=0, opportunities_found=0, priced_below_threshold=0)
+    l = s._parse_listing(_raw("", collector_number="074"), {117903: {
+        "name": name, "version": version, "fixed_properties": {"pokemon_rarity": "Common"}}})
+    l.set_code = "pre"
+    price = s._ask(p, l)
+    assert price == 90.0 and p.last_product_name == product
+    return s._build_opportunity(l, price, p)
+
+
+@pytest.mark.parametrize("product", ["Flying Pikachu (Staff)", "Pikachu VMAX (Staff)", "Flying Pikachu - 074/131 [Staff]"])
+def test_only_candidate_with_another_card_name_carries_the_alert(product):
+    alert = _opp_for(product).version_alert
+    assert "nome da referência" in alert and "Pikachu" in alert and product in alert
+
+
+@pytest.mark.parametrize("name,version,product", [
+    ("Pikachu", "Staff", "Pikachu - 5/25 (Staff)"), ("Pikachu", "Staff", "Pikachu (Staff)"),
+    ("Flying Pikachu", "Staff", "Flying Pikachu (Staff)"), ("Pikachu", "", "Pikachu"),
+    ("Pikachu", "", "Flying Pikachu")])                              # carta comum: nada muda
+def test_only_candidate_of_the_same_card_or_without_print_has_no_alert(name, version, product):
+    assert _opp_for(product, name, version).version_alert == ""
+
+
+def test_empty_reference_name_never_adds_the_name_alert():
+    for ref in ("", None):
+        assert cv.print_mismatch_alert("Pikachu", "", ref) == ""
+        alert = cv.print_mismatch_alert("Pikachu", "Staff", ref)
+        assert "staff" in alert and "nome da referência" not in alert
+
+
 # ───────── (2) colocação ─────────
 _PLACES = ["1st Place", "2nd Place", "3rd Place", "4th Place", "Champion", "Finalist", "Semi-Finalist", "Quarter-Finalist",
            "Top 8", "Top 16", "Top 32"]

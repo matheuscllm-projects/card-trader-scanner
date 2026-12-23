@@ -612,13 +612,15 @@ def _same_card_name(offer_name, product_name) -> bool:
 
 
 def print_mismatch_alert(offer_name, offer_version, product_name) -> str:
-    """Impressão especial declarada só de um lado (oferta × produto da referência); "" = nada a apontar."""
+    """Impressão especial só de um lado, ou a mesma nos dois com nome de carta diferente; "" = nada a apontar."""
     offer, ref = print_markers(offer_name, offer_version), print_markers(product_name)
     out = []
     if offer - ref:
         out.append(f"a oferta é da versão especial {', '.join(sorted(offer - ref))} e a referência não")
     if ref - offer:
         out.append(f"a referência é da versão especial {', '.join(sorted(ref - offer))} e a oferta não")
+    if offer & ref and not _same_card_name(offer_name, product_name):   # "Pikachu" Staff × "Flying Pikachu (Staff)"
+        out.append(f"o nome da referência é diferente do da oferta ('{offer_name}' × '{product_name}')")
     return "; ".join(out)
 
 
