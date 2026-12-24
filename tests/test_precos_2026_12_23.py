@@ -541,10 +541,10 @@ def _unpriced(product):
     return prov
 
 
-def test_only_product_without_price_is_reported_as_found_without_price():
+def test_only_product_without_price_keeps_its_name_and_is_still_a_miss():
     p = _unpriced("Pikachu")
     assert p.market_price_usd("Pikachu", "asc", "001", rarity="Holo Rare") is None
-    assert p.last_ref_status == cv.SEM_PRECO and p.last_product_name == "Pikachu"
+    assert p.last_ref_status == "" and p.last_product_name == "Pikachu"
     assert p.market_price_usd("Eevee", "asc", "002", rarity="Common") == 1.0
     assert p.market_price_usd("Mew", "asc", "003", rarity="Common") is None and p.last_ref_status == ""
 

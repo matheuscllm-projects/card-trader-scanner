@@ -2496,7 +2496,7 @@ class TcgCsvFallbackProvider(PricingProvider):
         self.__dict__.setdefault("_ambiguous", {})[ct_set_code] = ambiguous
         # produto único SEM nenhum preço: fora do índice, mas identificado (a dúvida de versão não some no piso)
         self.__dict__.setdefault("_unpriced", {})[ct_set_code] = {
-            k: v for k, v in all_cands.items() if len(v) == 1 and not v[0]["variants"]}
+            k: v[0]["name"] for k, v in all_cands.items() if len(v) == 1 and not v[0]["variants"]}
         if ambiguous:
             log.warning(
                 f"  tcgcsv {ct_set_code}: {len(ambiguous)} chave(s) com >1 produto na referência "
@@ -2699,12 +2699,14 @@ class TcgCsvFallbackProvider(PricingProvider):
         key = tcgcsv_collector_key(collector_number)
         if not key:
             return None
-        amb = ((self.__dict__.get("_ambiguous") or {}).get(set_code, {}).get(key)
-               or (self.__dict__.get("_unpriced") or {}).get(set_code, {}).get(key))
+        amb = (self.__dict__.get("_ambiguous") or {}).get(set_code, {}).get(key)
         if amb:
             return self._price_ambiguous(amb, card_name, set_code, collector_number, foil, rarity, first_edition)
         variants = (index or {}).get(key)
-        if not variants:
+        if not variants:      # segue "sem preço" (sem status); o nome só serve para a dúvida de versão no piso
+            self.last_product_name = (self.__dict__.get("_unpriced") or {}).get(set_code, {}).get(key, "")
+            if ct_variants.names_conflict(card_name, self.last_product_name, self.offer_version):
+                self.last_ref_reason = self._name_conflict_reason(card_name, self.last_product_name, collector_number)
             return None
         foil = bool(foil)
         self.last_normal_market = (variants.get("normal") or {}).get("market")
