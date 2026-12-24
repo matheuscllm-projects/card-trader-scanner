@@ -4,6 +4,10 @@ Mudanças cumulativas do `cardtrader_scanner.py` + `cardtrader_postprocess.py`.
 Sob git desde 2026-05-13 (`matheus-tcg/card-trader-scanner`); CHANGELOG
 mantido como narrativa adicional além dos commits.
 
+## 2026-12-24 — "Glossy Finish" e apelido de loja na planilha
+
+- **Mew "Glossy"** volta a encontrar o preço de "Mew - 8 (Glossy Finish)": "Finish" faz parte da marca, não do nome.
+
 ## 2026-12-23 — Preço de outra carta em promos (Staff e colocação em torneio)
 
 - **Nome de outra carta:** quando há vários produtos possíveis, "Pikachu" Staff não pega mais o preço de "Flying Pikachu

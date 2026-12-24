@@ -609,7 +609,7 @@ _PRINT_MARKERS = (
     ("top 16", r"\btop[\s-]?(?:16|sixteen)\b"), ("top 32", r"\btop[\s-]?(?:32|thirty[\s-]?two)\b"),
     ("championship", r"\b(?:pokemon )?championships?\b"),
     ("theme deck", r"\b(?:theme deck|deck exclusive)s?\b"), ("shadowless", r"\bshadowless\b"),
-    ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b"), ("energy symbol", r"\benergy symbol\b"),
+    ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b(?: finish\b)?"), ("energy symbol", r"\benergy symbol\b"),
     ("exclusive", r"\bexclusive\b"), ("holo pattern", r"\b(?:sheen|mirror|confetti|galaxy|swirl) (?:holo|foil)"),
     ("build & battle", r"\bbuild (?:&|and) battle\b"), ("holiday calendar", r"\bholiday calendar\b"),
     ("professor program", r"\bprofessor program\b"), ("battle academy", r"\bbattle academy\b"))

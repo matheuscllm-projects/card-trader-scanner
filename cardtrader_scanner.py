@@ -41,7 +41,7 @@ Env vars (arquivo .env na mesma pasta):
 Requisitos:
     pip install requests openpyxl python-dotenv pyyaml
 
-Autor: Elizandra / Claude
+Autor: operador / Claude
 Data: 2026-04-20 (v1.0) | 2026-04-29 (v2.1) | 2026-05-12 (v2.2 + v2.3)
       | 2026-05-16 (v2.5) | 2026-05-18 (v2.7/v2.8) | 2026-05-19 (v2.9/v2.10)
       | 2026-06-02 (v2.11) | 2026-06-06 (v2.12) | 2026-06-15 (v2.14/v2.15)
@@ -3987,7 +3987,7 @@ class Scanner:
     def _estimate_shipping_brl(self, listing: Listing, units: int = 1) -> float:
         """Frete em BRL por listing. Default 0 (modelo de consolidacao no Hub depot).
 
-        Modelo operacional 2026-05-12 (confirmado por Matheus):
+        Modelo operacional 2026-05-12 (confirmado pelo operador):
         - Compras CT vao pro deposito Hub na Europa
         - Acumulam ~100 cartas
         - Enviadas em consolidacao unica pro Brasil
@@ -5397,7 +5397,7 @@ class Scanner:
             # que o scan achou (ou só tinha outra condição/variante).
             o.validation_status = "STALE"
             return
-        # Live BRL (per-blueprint sempre retorna na moeda da conta = BRL pra Matheus,
+        # Live BRL (per-blueprint sempre retorna na moeda da conta = BRL pro operador,
         # mas tratamos as 3 moedas pra robustez)
         live_cents, live_currency = listing_live_price(match)
         live_currency = str(live_currency).upper()

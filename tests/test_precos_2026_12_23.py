@@ -406,3 +406,19 @@ def test_terminal_summary_shows_the_version_alert_only_when_there_is_one(capsys,
         o.version_alert = quiet
         sc.print_top_opportunities([o])
         assert "CONFERIR" not in capsys.readouterr().out
+
+
+# ───────── Mew "Glossy" = "Mew - 8 (Glossy Finish)" (colisão real do wiz, 2026-12-24) ─────────
+def test_glossy_finish_is_the_glossy_print_of_the_same_card():
+    from test_b1i import _wiz
+    p, s = _wiz(), _s()
+    l = s._parse_listing(_raw("", collector_number="008"), {117903: {
+        "name": "Mew", "version": "Glossy", "fixed_properties": {"pokemon_rarity": "Promo"}}})
+    l.set_code = "wiz"
+    assert s._ask(p, l) == 38.14 and p.last_product_name == "Mew - 8 (Glossy Finish)"
+    assert cv.print_mismatch_alert(l.card_name, l.version, p.last_product_name) == ""
+
+
+def test_glossy_finish_of_another_card_is_still_another_card():
+    assert _pick(["Dark Mew (Glossy Finish)", "Snorlax"], "Mew", "Glossy")[0] is None
+    assert "glossy" in cv.print_mismatch_alert("Mew", "", "Mew - 8 (Glossy Finish)")

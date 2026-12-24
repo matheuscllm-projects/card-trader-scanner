@@ -4,7 +4,7 @@ Mudancas v1.4 (2026-05-12, auditoria pos-fixes do scanner):
 - P-C1 fix: gross_margin agora usa convencao de MARGEM (lucro/TCG), nao markup
   (lucro/CT). Era bug semantico — output exibia "Margem TCG %" mas calculava markup.
 - P-C2 fix: custo final = preco CT * 1.06 (Hub fee 6% da CardTrader, default).
-  FRETE NAO ENTRA NA MATH — modelo operacional real do Matheus: cartas compradas
+  FRETE NAO ENTRA NA MATH — modelo operacional real do operador: cartas compradas
   ficam no deposito Hub da CT na Europa, acumulam ~100 unidades, e so entao
   sao enviadas pro Brasil em consolidacao unica. O frete daquele envio dilui
   entre todas as cartas (R$0.30-0.50/carta) e fica negligenciavel per-listing.
@@ -18,7 +18,7 @@ Mudancas v1.4 (2026-05-12, auditoria pos-fixes do scanner):
   output ficar magro demais. Em 29/04 (v1.3) com markup 30% passavam ~5 deals;
   com margem 30% v1.4 a barra é ~43% markup equivalente.
 
-Mudancas v1.3 (2026-04-29 noite, feedback Elizandra):
+Mudancas v1.3 (2026-04-29 noite, feedback do operador):
 - Iconicidade em 3 tiers: S (mass appeal +25), A (collectors +15), B (regional +8)
 - Raridade chase em 3 niveis: top (SAR/SIR/IR +25), mid (ALT/FA/TG +15), modest (holo +5)
 - Snapshot meta competitivo (+5 pra Pokemon meta atual)
@@ -116,7 +116,7 @@ def normalize_columns(df, source_label):
 def apply_hub_fee(df, hub_fee_rate):
     """Recalcula margens com Hub fee homogeneo (default 6%) sobre live_brl.
 
-    Modelo operacional (2026-05-12, confirmado por Matheus):
+    Modelo operacional (2026-05-12, confirmado pelo operador):
     O comprador NAO paga frete per-listing. As cartas adquiridas ficam no
     deposito do Hub CardTrader na Europa, acumulam ~100 unidades, e so
     entao sao consolidadas e enviadas pro Brasil num unico envio. O frete

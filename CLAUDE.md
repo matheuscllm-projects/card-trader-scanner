@@ -10,7 +10,7 @@
 # CLAUDE.md — card-trader-scanner
 
 > **Este arquivo tem dois leitores:**
-> 1. **Você, Matheus** — pra entender o que o scanner faz e como rodá-lo.
+> 1. **Você, operador** — pra entender o que o scanner faz e como rodá-lo.
 > 2. **Qualquer sessão Claude Code (local ou na nuvem)** — que lê este arquivo
 >    no começo de cada sessão pra saber como trabalhar neste projeto sem
 >    re-descobrir tudo.
