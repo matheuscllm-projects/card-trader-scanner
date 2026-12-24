@@ -492,14 +492,15 @@ def resolve_candidates(cands: list, card_name, collector_number, version: str = 
         return (cands[0] if cands else None), ""
     special = []
     # impressão especial DECLARADA na oferta ("Master Ball") e UM só produto com exatamente essa impressão e o mesmo nome
-    if print_markers(version):
+    arts = _arts(version)
+    if arts or print_markers(version):
         marks = [(c, *_offer_ref_markers(card_name, version, c.get("name"))) for c in cands]
         same = [c for c, mine, ref in marks if mine == ref and _same_card_name(card_name, version, c.get("name"))]
         if len(same) == 1 and ("/" not in str(collector_number or "")
                                or _full_number(same[0].get("number")) == _full_number(collector_number)):
             return same[0], ""
         off = _full_number(collector_number)      # denominador diferente nos dois lados = outra carta, não conta
-        special = [c for c, mine, ref in marks if mine & ref and _name_base(c.get("name")) == _name_base(card_name)
+        special = [c for c, mine, ref in marks if (mine & ref or arts & _arts(c.get("name"))) and _maybe_same_card(card_name, c.get("name"))
                    and (not off[1] or _full_number(c.get("number"))[1] in (None, off[1]))]
     lists = []
     if "/" in str(collector_number or ""):
@@ -625,9 +626,17 @@ _PRINT_MARKERS = tuple((k, re.compile(p)) for k, p in _PRINT_MARKERS)
 _BALL = re.compile(r"\b(poke|master|great|ultra|love|friend|quick|dusk|premier) ?ball\b")
 
 
+# Grafias da mesma coisa: "Full-Art", "Alt Art" = "Alternate Full Art", "State/Province/Territory" = "State"
+_SAME_WORDS = ((re.compile(r"\bfull-art\b"), "full art"), (re.compile(r"\balt(?:ernat(?:e|ive))?[ -](?:full )?art\b"), "alternate art"),
+               (re.compile(r"\bstate ?/ ?province(?: ?/ ?territor(?:y|ies))?\b"), "state"))
+
+
 def _plain(text) -> str:
-    """Minúsculas sem acento, um espaço só, e "Pokeball" = "Poke Ball"."""
-    return _BALL.sub(r"\1 ball", " ".join(_ascii_lower(text).split()))
+    """Minúsculas sem acento, um espaço só, e uma grafia só: "Pokeball" = "Poke Ball", "Alt Art" = "Alternate Art"."""
+    t = _BALL.sub(r"\1 ball", " ".join(_ascii_lower(text).split()))
+    for rx, word in _SAME_WORDS:
+        t = rx.sub(word, t)
+    return t
 
 
 def no_formulas(wb) -> None:
@@ -660,7 +669,19 @@ def _offer_ref_markers(offer_name, offer_version, product_name) -> tuple:
 
 
 # Tipo de arte: distingue a impressão especial mesmo quando só a oferta o declara ("Full Art | Staff" × "Pikachu (Staff)")
-_ART = re.compile(r"\b(?:full|alternate|alt) art\b")
+_ART = re.compile(r"\b(?:full|alternate) art\b")
+# Depois do nome, estas palavras fazem outra carta ("Pikachu VMAX"); o resto ("Secret Rare") pode ser só a impressão
+_OTHER_CARD = re.compile(r"\b(?:ex|gx|v|vmax|vstar|x|lv|star|prime|break|legend|delta|prism|\d{1,3})\b")
+
+
+def _arts(text) -> set:
+    return set(_ART.findall(_plain(text)))
+
+
+def _maybe_same_card(offer_name, product_name) -> bool:
+    """Mesmo nome antes da impressão, com ou sem parênteses: "Umbreon" e "Umbreon Secret Rare Staff"."""
+    o, p = _name_base(offer_name), _name_base(product_name)
+    return o.replace(" ", "") == p.replace(" ", "") or (p.startswith(o + " ") and not _OTHER_CARD.search(p[len(o):]))
 
 
 def _name_base(name) -> str:
@@ -668,7 +689,7 @@ def _name_base(name) -> str:
     text = _ART.sub("(", _plain(name))
     head = _PART.split(text)[0]
     cut = min([m.start() for _, rx in _PRINT_MARKERS for m in rx.finditer(head) if m.start()] + [len(head)])
-    return "".join(_WORDS.findall(re.sub(r"(?<!\S)(?:\d+/\d+|0\d+)(?!\S)", " ", head[:cut]).replace("'", "")))
+    return " ".join(_WORDS.findall(re.sub(r"(?<!\S)(?:\d+/\d+|0\d+)(?!\S)", " ", head[:cut]).replace("'", "")))
 
 
 _CARD_NUMBER = r"(?:\d+|[a-z]{1,6}-?\d+)[a-z]?(?:/[a-z]*\d+)?"      # "8", "5/25", "SWSH020", "TG05/TG30": só entre parênteses ou após " - "
@@ -683,7 +704,7 @@ def _same_card_name(offer_name, offer_version, product_name) -> bool:
     "Flying Pikachu (Staff)" nem "Pikachu VMAX (Staff)". Dono, forma, tipo, número do nome ("Porygon 2") e letra ("Unown [A]")
     contam; qualificador só do produto, mesmo ao lado da impressão ("Full Art Staff"), passa se a versão da oferta o declara.
     Arte declarada na oferta ("Full Art") tem de estar no produto."""
-    if any(m.group() not in _plain(product_name) for m in _ART.finditer(_plain(offer_version))):
+    if _arts(offer_version) - _arts(product_name):
         return False
     declared = set(_WORDS.findall(_plain(offer_version)))
     o, p, base = _split_shared_name(offer_name, product_name)
@@ -703,7 +724,8 @@ def _same_card_name(offer_name, offer_version, product_name) -> bool:
             bare = marked[x:y].replace("\0", " ")                                 # só a marca sai
             if i and end >= 0:
                 bare = qualifiers(bare, known)
-            elif i and (re.fullmatch(_CARD_NUMBER, part.strip()) or set(_WORDS.findall(part)) <= known):
+            elif i and (re.fullmatch(_CARD_NUMBER, part.strip())
+                        or {w for w in _WORDS.findall(part) if not (known and _ART.search(part) and w.isdigit())} <= known):   # "(98 Full Art)"
                 continue
             elif end >= 0:                              # "Lusamine 4th Place Pokemon League": o nome acaba onde a marca começa
                 if known and head and part.startswith(head + " ") and not re.match(r" [1-9]\d*(?!\S)", part[len(head):]):   # "Porygon" × "Porygon 2 Staff"
@@ -720,6 +742,8 @@ def print_mismatch_alert(offer_name, offer_version, product_name) -> str:
     """Impressão especial só de um lado, ou a mesma nos dois com nome de carta diferente; "" = nada a apontar."""
     offer, ref = _offer_ref_markers(offer_name, offer_version, product_name)
     out = []
+    if missing := _arts(offer_version) - _arts(product_name):
+        out.append(f"a oferta é {', '.join(sorted(missing))} e a referência não diz")
     if offer - ref:
         out.append(f"a oferta é da versão especial {', '.join(sorted(offer - ref))} e a referência não")
     if ref - offer:

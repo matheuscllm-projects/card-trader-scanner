@@ -560,3 +560,39 @@ def test_price_cache_keeps_the_version_alert(tmp_path):
         assert p.market_price_usd("Pikachu", "bs", "5", rarity="Common") == 90.0 and p.last_product_name == "Pikachu (Staff)"
         assert "a referência é da versão especial staff" in cv.print_mismatch_alert("Pikachu", "", p.last_product_name)
     assert len(calls) == 1
+
+
+# ───────── Releitura de 24/12: arte declarada, grafia da arte e do campeonato, especial sem parênteses ─────────
+@pytest.mark.parametrize("version,special", [
+    ("Full Art", "Umbreon (Full Art)"), ("Full-Art", "Umbreon (Full Art)"), ("Full Art", "Umbreon (98 Full Art)"),
+    ("Alt Art", "Umbreon (Alternate Full Art)"), ("Alternate Art", "Umbreon (Alternate Full Art)")])
+@pytest.mark.parametrize("flip", [False, True])
+def test_declared_art_picks_the_art_product_never_the_common_one(version, special, flip):
+    names = [special, "Umbreon"] if flip else ["Umbreon", special]
+    assert _pick(names, "Umbreon", version) == (special, "")
+    assert cv.print_mismatch_alert("Umbreon", version, special) == ""
+    assert _pick(names, "Umbreon", "")[0] == "Umbreon"
+
+
+@pytest.mark.parametrize("version,special", [
+    ("Full Art", "Umbreon (Full Art) (Staff)"), ("Staff", "Umbreon Secret Rare Staff"), ("Exclusive", "Umbreon Pokemon Center Exclusive"),
+    ("Staff", "Umbreon Worlds 2019 Staff"), ("Master Ball", "Umbreon Secret Rare Master Ball Pattern")])
+def test_special_print_not_fully_declared_or_without_parentheses_is_ambiguous(version, special):
+    name, why = _pick(["Umbreon", special], "Umbreon", version)
+    assert name is None and why.startswith("referência ambígua")
+
+
+def test_art_declared_and_missing_in_the_only_product_is_flagged():
+    assert "full art" in cv.print_mismatch_alert("Umbreon", "Full Art", "Umbreon")
+    assert "alternate art" in cv.print_mismatch_alert("Umbreon", "Alt Art", "Umbreon")
+    assert cv.print_mismatch_alert("Umbreon", "", "Umbreon") == ""
+
+
+@pytest.mark.parametrize("offer,version,product", [
+    ("Umbreon", "Alt Art | Staff", "Umbreon (Alternate Art) (Staff)"), ("Umbreon", "Alternate Art | Staff", "Umbreon (Alt Art) (Staff)"),
+    ("Umbreon", "Full Art | Staff", "Umbreon (Full-Art) (Staff)"), ("Umbreon", "Full-Art | Staff", "Umbreon (Full Art) (Staff)"),
+    ("Flareon", "State Championships", "Flareon (State/Province/Territory Championships)"),
+    ("Flareon", "State/Province/Territory Championships", "Flareon (State Championships)")])
+def test_same_art_or_championship_in_another_spelling_is_clean(offer, version, product):
+    assert _pick([offer, product], offer, version) == (product, "")
+    assert cv.print_mismatch_alert(offer, version, product) == ""
