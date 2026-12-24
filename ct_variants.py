@@ -622,6 +622,13 @@ def _plain(text) -> str:
     return _BALL.sub(r"\1 ball", " ".join(_ascii_lower(text).split()))
 
 
+def no_formulas(wb) -> None:
+    """Apelido de vendedor que começa com "=" fica texto. Os scanners não escrevem fórmula nenhuma."""
+    for cell in (c for ws in wb for row in ws.iter_rows() for c in row):
+        if cell.data_type == "f":
+            cell.data_type = "s"
+
+
 def print_markers(*texts) -> set:
     t = _plain(" ".join(str(x or "") for x in texts))
     return {k for k, p in _PRINT_MARKERS if p.search(t)} | {f"{m} ball" for m in _BALL.findall(t)}

@@ -2239,6 +2239,7 @@ def write_report(df: pd.DataFrame, cfg: DecisionConfig, output_path: Path,
     # Garante o diretório-alvo antes de salvar (outputs/ é gitignored → ausente
     # num clone limpo): sem isto o wb.save() quebra com FileNotFoundError.
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    ct_variants.no_formulas(wb)
     wb.save(output_path)
     print(f"OK: {output_path}")
 

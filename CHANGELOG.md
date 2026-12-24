@@ -7,6 +7,7 @@ mantido como narrativa adicional além dos commits.
 ## 2026-12-24 — "Glossy Finish" e apelido de loja na planilha
 
 - **Mew "Glossy"** volta a encontrar o preço de "Mew - 8 (Glossy Finish)": "Finish" faz parte da marca, não do nome.
+- **Apelido de vendedor que começa com "="** é gravado como texto nas duas planilhas, nunca como fórmula.
 
 ## 2026-12-23 — Preço de outra carta em promos (Staff e colocação em torneio)
 

@@ -198,6 +198,11 @@ def parse_checkpoint(path: Path):
     return deals, meta
 
 
+def _csv_text(value):
+    """Apelido que começa como fórmula ganha apóstrofo: o Excel o lê como texto."""
+    return "'" + value if str(value).startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
+
 def write_csv(deals: list[dict], out_csv: Path) -> None:
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     cols = [
@@ -217,7 +222,7 @@ def write_csv(deals: list[dict], out_csv: Path) -> None:
                 r["variant"], ("SIM" if is_suspect(r) else ""),
                 r["quantity"], r["language"], round(r["price_ct_brl"], 2),
                 round(r["tcg_brl"], 2), round(r["tcg_usd"], 2), r["validation"],
-                r["markup_tier"], r["seller"], r["hub"], r["url"], r["tcg_url"],
+                r["markup_tier"], _csv_text(r["seller"]), r["hub"], r["url"], r["tcg_url"],
             ])
 
 

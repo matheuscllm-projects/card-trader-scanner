@@ -6028,6 +6028,7 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
     # num clone limpo (sessão Claude Code na nuvem) — sem isto o wb.save() quebra
     # com FileNotFoundError DEPOIS de um rastreio inteiro (horas), perdendo tudo.
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    ct_variants.no_formulas(wb)
     wb.save(out_path)
     log.info(f"✓ Planilha salva: {out_path}")
     return out_path

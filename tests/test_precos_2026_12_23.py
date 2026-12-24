@@ -422,3 +422,27 @@ def test_glossy_finish_is_the_glossy_print_of_the_same_card():
 def test_glossy_finish_of_another_card_is_still_another_card():
     assert _pick(["Dark Mew (Glossy Finish)", "Snorlax"], "Mew", "Glossy")[0] is None
     assert "glossy" in cv.print_mismatch_alert("Mew", "", "Mew - 8 (Glossy Finish)")
+
+
+# ───────── texto do vendedor nunca vira fórmula (Segurança, 2026-12-24) ─────────
+def test_seller_name_starting_with_equals_stays_text_in_both_workbooks(tmp_path):
+    import openpyxl
+    from test_p1_e2e import SINTETICO
+    df = pd.read_excel(SINTETICO).astype({"Seller": object})
+    df["Seller"] = '=HYPERLINK("http://falso.invalid","loja")'
+    out = tmp_path / "rel.xlsx"
+    pp.write_report(df, pp.DecisionConfig(), out, fx_usd_brl=5.5)
+    cells = [c for ws in openpyxl.load_workbook(out) for r in ws.iter_rows() for c in r if str(c.value).startswith("=")]
+    assert cells and all(c.data_type == "s" for c in cells)
+
+    noref = [{"card": "Mew", "set": "wiz", "seller": "=1+1", "ct_price_brl": 10.0, "qty": 1}]
+    out2 = tmp_path / "scan.xlsx"
+    sc.export_xlsx([], {}, out2, 5.5, 6.0, 0.30, 0.06, noref=noref)
+    cell, = [c for r in openpyxl.load_workbook(out2)["Sem Ref Compatível"].iter_rows() for c in r if c.value == "=1+1"]
+    assert cell.data_type == "s"
+
+
+@pytest.mark.parametrize("texto", ["=1+1", "+1", "-1", "@A1", "\t=1", "\r=1"])
+def test_todo_comeco_de_formula_ganha_apostrofo_no_csv(texto):
+    from scripts.checkpoint_to_partial import _csv_text
+    assert _csv_text(texto) == "'" + texto and _csv_text("Booster Box") == "Booster Box"
