@@ -41,7 +41,7 @@ Env vars (arquivo .env na mesma pasta):
 Requisitos:
     pip install requests openpyxl python-dotenv pyyaml
 
-Autor: Elizandra / Claude
+Autor: operador / Claude
 Data: 2026-04-20 (v1.0) | 2026-04-29 (v2.1) | 2026-05-12 (v2.2 + v2.3)
       | 2026-05-16 (v2.5) | 2026-05-18 (v2.7/v2.8) | 2026-05-19 (v2.9/v2.10)
       | 2026-06-02 (v2.11) | 2026-06-06 (v2.12) | 2026-06-15 (v2.14/v2.15)
@@ -1253,6 +1253,7 @@ class Cache:
         # tem essa key → variant_used vira None, scanner persiste vazio.
         tcg_url = None
         variant_used = None
+        product_name = ""
         raw_prices: dict = {}
         ref_data_at = None
         # v2.13 (valorização): extrai metadados do card pokemontcg.io já cacheado
@@ -1269,6 +1270,7 @@ class Cache:
                 raw = json.loads(raw_json)
                 tcg_url = (raw.get("tcgplayer") or {}).get("url")
                 variant_used = raw.get("_variant_used")
+                product_name = raw.get("name") or ""
                 ptcg_rarity = raw.get("rarity")
                 set_release_date = (raw.get("set") or {}).get("releaseDate")
                 tcg_prices = (raw.get("tcgplayer") or {}).get("prices") or {}
@@ -1282,7 +1284,7 @@ class Cache:
                 "tcg_url": tcg_url, "variant_used": variant_used,
                 "ptcg_rarity": ptcg_rarity, "set_release_date": set_release_date,
                 "normal_market": normal_market, "fetched_at": fetched_at,
-                "prices": raw_prices, "ref_data_at": ref_data_at}
+                "prices": raw_prices, "ref_data_at": ref_data_at, "product_name": product_name}
 
     def set_price(self, key: str, market: float, low: float, mid: float, raw: dict):
         self.db.execute(
@@ -2105,6 +2107,7 @@ class PokemonTcgIoProvider(PricingProvider):
             m, hd, offer = om.match, om.hd, om.offer
             if m.status == ct_variants.OK and m.key == self.last_variant_used:
                 self._set_ref(m, prices, offer, hd.era_missing, rarity, inferred=om.inferred)
+                self.last_product_name = cached.get("product_name") or ""      # sem ele o alerta de versão some no cache
                 return cached["market_usd"]
             # entrada de cache que não reproduz o casamento atual: ignora e refaz (nunca serve palpite)
 
@@ -2491,6 +2494,9 @@ class TcgCsvFallbackProvider(PricingProvider):
         ambiguous = {k: v for k, v in all_cands.items() if len(v) > 1}
         collisions = set(ambiguous)
         self.__dict__.setdefault("_ambiguous", {})[ct_set_code] = ambiguous
+        # produto único SEM nenhum preço: fora do índice, mas identificado (a dúvida de versão não some no piso)
+        self.__dict__.setdefault("_unpriced", {})[ct_set_code] = {
+            k: v[0]["name"] for k, v in all_cands.items() if len(v) == 1 and not v[0]["variants"]}
         if ambiguous:
             log.warning(
                 f"  tcgcsv {ct_set_code}: {len(ambiguous)} chave(s) com >1 produto na referência "
@@ -2634,7 +2640,7 @@ class TcgCsvFallbackProvider(PricingProvider):
         self.last_ref_data_at = self._dump_at()
         self.last_price_source = "tcgcsv"
         self.last_price_fetched_at = getattr(self, "_fetched_at", {}).get(set_code)
-        if chosen is not None and ct_variants.names_conflict(card_name, chosen.get("name")):
+        if chosen is not None and ct_variants.names_conflict(card_name, chosen.get("name"), self.offer_version):
             self.last_tcg_url = f"https://www.tcgplayer.com/product/{chosen['pid']}"
             chosen, why = None, self._name_conflict_reason(card_name, chosen.get("name"), collector_number)
         if chosen is None:
@@ -2650,6 +2656,7 @@ class TcgCsvFallbackProvider(PricingProvider):
             self._set_ref(ct_variants.Match(None, ct_variants.SEM_PRECO,
                                             f"produto '{chosen['name']}' encontrado sem preço", None), {}, offer,
                           hd.era_missing, rarity)
+            self.last_product_name = chosen.get("name") or ""
             return None
         self.last_normal_market = (variants.get("normal") or {}).get("market")
         om = ct_variants.match_offer(variants, first_edition, foil, rarity, ref_rarity=chosen.get("rarity"),
@@ -2696,7 +2703,10 @@ class TcgCsvFallbackProvider(PricingProvider):
         if amb:
             return self._price_ambiguous(amb, card_name, set_code, collector_number, foil, rarity, first_edition)
         variants = (index or {}).get(key)
-        if not variants:
+        if not variants:      # segue "sem preço" (sem status); o nome só serve para a dúvida de versão no piso
+            self.last_product_name = (self.__dict__.get("_unpriced") or {}).get(set_code, {}).get(key, "")
+            if ct_variants.names_conflict(card_name, self.last_product_name, self.offer_version):
+                self.last_ref_reason = self._name_conflict_reason(card_name, self.last_product_name, collector_number)
             return None
         foil = bool(foil)
         self.last_normal_market = (variants.get("normal") or {}).get("market")
@@ -2705,7 +2715,7 @@ class TcgCsvFallbackProvider(PricingProvider):
         prod_rarity = (self.__dict__.get("_rarity_map") or {}).get(set_code, {}).get(key)
         gname = (self.__dict__.get("_group_name") or {}).get(set_code, {}).get(key)
         prod_name = (self.__dict__.get("_name_map") or {}).get(set_code, {}).get(key)
-        if ct_variants.names_conflict(card_name, prod_name):
+        if ct_variants.names_conflict(card_name, prod_name, self.offer_version):
             hd = ct_variants.holo_detection(rarity, set_released=rel, set_code=set_code)
             self._set_ref(ct_variants.Match(None, ct_variants.INCOMPATIVEL,
                                             self._name_conflict_reason(card_name, prod_name, collector_number), None),
@@ -3866,8 +3876,10 @@ class Scanner:
         US$ 7 que vale US$ 30 segue. Só a oferta com compra abaixo do piso precisa ser conferida aqui (com compra acima e
         mercado abaixo a margem é negativa: segue visível, nunca é COMPRA). A conferência usa SÓ o tcgcsv, que já traz o
         set inteiro em um lote; a pokemontcg.io custaria uma consulta por carta barata. Quem não passa sai do funil
-        CONTADO: mercado abaixo do piso, ou sem valor de mercado para conferir. Devolve False quando o tcgcsv falhou
+        CONTADO: mercado abaixo do piso, ou sem valor de mercado para conferir. Se a referência é de outra versão (ou ambígua),
+        o valor dela não prova nada: a oferta vai para a conferência individual ("Sem Ref Compatível"). Devolve False quando o tcgcsv falhou
         (rede), para o set não sair como completo sem ter sido avaliado."""
+        self._floor_review = 0
         cheap = [uid for uid, l in best_by_uid.items() if self._under_floor(l)]
         if not cheap:
             return True
@@ -3876,16 +3888,21 @@ class Scanner:
         ready = bulk is not None and bulk.prefill_set(
             exp_code, self._ptcg_setcodes_for(exp_code), best_by_uid[cheap[0]].set_name or exp_name)
         source_ok = bool(ready) or bulk is None or getattr(bulk, "last_prefill_status", None) != "fetch_failed"
-        kept = below = unknown = 0
+        kept = below = unknown = review = 0
         for uid in cheap:
-            market = None
+            market, doubt = None, ""
             if ready:
                 try:
                     market = self._ask(bulk, best_by_uid[uid])
+                    doubt = self._version_doubt(bulk, best_by_uid[uid], market)
                 except Exception as e:  # noqa: BLE001 — uma carta não derruba o set; ela sai contada como não conferida
                     log.debug(f"  piso: tcgcsv falhou em {best_by_uid[uid].card_name}: {e!r}")
             if market and market >= self.min_price_usd:
                 kept += 1
+                continue
+            if doubt:
+                self._record_noref(exp_code, best_by_uid.pop(uid), bulk, status=ct_variants.INCOMPATIVEL, reason=doubt)
+                review += 1
                 continue
             costlier = (self.__dict__.get("_floor_alt") or {}).get(uid)
             if not market and costlier is not None:
@@ -3900,8 +3917,20 @@ class Scanner:
         self._count("listings_mercado_abaixo_piso", below)
         self._count("listings_baratas_sem_mercado", unknown)
         log.info(f"  piso US$ {self.min_price_usd:g} no valor de mercado: {len(cheap)} ofertas com compra abaixo dele → "
-                 f"{kept} seguem, {below} com mercado abaixo do piso, {unknown} sem valor de mercado para conferir")
+                 f"{kept} seguem, {below} com mercado abaixo do piso, {unknown} sem valor de mercado para conferir, "
+                 f"{review} para conferência individual (versão da referência diferente ou ambígua)")
+        self._floor_review = review
         return source_ok
+
+    def _version_doubt(self, bulk, l: "Listing", market: Optional[float]) -> str:
+        """Por que a referência recém-consultada não serve para o piso: outra versão (com ou sem preço no acabamento da oferta),
+        ambígua ou de outra carta ("" = serve)."""
+        product = self._pa(bulk, "last_product_name", str, "")
+        alert = ct_variants.print_mismatch_alert(l.card_name, l.version, product) if market or product else ""
+        if market or alert:
+            return alert
+        reason = self._pa(bulk, "last_ref_reason", str, "")
+        return reason if reason.startswith("referência ambígua") or " é outra carta na referência " in reason else ""
 
     def _costs(self) -> Costs:
         """Custos informativos (ct_economics). `--hub-fee` = taxa do Hub só p/ as colunas
@@ -3967,7 +3996,7 @@ class Scanner:
     def _estimate_shipping_brl(self, listing: Listing, units: int = 1) -> float:
         """Frete em BRL por listing. Default 0 (modelo de consolidacao no Hub depot).
 
-        Modelo operacional 2026-05-12 (confirmado por Matheus):
+        Modelo operacional 2026-05-12 (confirmado pelo operador):
         - Compras CT vao pro deposito Hub na Europa
         - Acumulam ~100 cartas
         - Enviadas em consolidacao unica pro Brasil
@@ -4388,7 +4417,7 @@ class Scanner:
         # skip-list) de FALHA OPERACIONAL ("fetch_failed": rede/5xx → tentar de
         # novo). Em ambos os casos os listings ficam registrados (aba "Sem preço").
         all_listings = list(best_by_uid.values())
-        self._set_total = len(all_listings)
+        self._set_total = len(all_listings) + self._floor_review      # as da conferência individual já estão contadas no set
         self._set_all = all_listings
         if isinstance(self.pricing, TcgCsvFallbackProvider) and best_by_uid:
             first_listing = all_listings[0]
@@ -5377,7 +5406,7 @@ class Scanner:
             # que o scan achou (ou só tinha outra condição/variante).
             o.validation_status = "STALE"
             return
-        # Live BRL (per-blueprint sempre retorna na moeda da conta = BRL pra Matheus,
+        # Live BRL (per-blueprint sempre retorna na moeda da conta = BRL pro operador,
         # mas tratamos as 3 moedas pra robustez)
         live_cents, live_currency = listing_live_price(match)
         live_currency = str(live_currency).upper()
@@ -5621,6 +5650,8 @@ def print_top_opportunities(opps_by_net, validated: bool = True) -> None:
         else:
             print(f"     CT: R${o.ct_price_brl:.2f} ({l.price_currency})  →  TCG: R${o.tcg_market_brl:.2f} (${o.tcg_market_usd:.2f})")
             print(f"     Margem: {o.margin_pct:.1%} bruta | {o.net_margin_pct:.1%} líquida{freight_suffix}  [não validado]")
+        if getattr(o, "version_alert", ""):
+            print(f"     CONFERIR: {o.version_alert}")
         print(f"     Seller: {l.seller_username} ({l.seller_user_type})")
         print(f"     Link: {l.cardtrader_url}\n")
 
@@ -6006,6 +6037,7 @@ def export_xlsx(opportunities: list[Opportunity], stats: dict,
     # num clone limpo (sessão Claude Code na nuvem) — sem isto o wb.save() quebra
     # com FileNotFoundError DEPOIS de um rastreio inteiro (horas), perdendo tudo.
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    ct_variants.no_formulas(wb)
     wb.save(out_path)
     log.info(f"✓ Planilha salva: {out_path}")
     return out_path

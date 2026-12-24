@@ -4,6 +4,55 @@ Mudanças cumulativas do `cardtrader_scanner.py` + `cardtrader_postprocess.py`.
 Sob git desde 2026-05-13 (`matheus-tcg/card-trader-scanner`); CHANGELOG
 mantido como narrativa adicional além dos commits.
 
+## 2026-12-24 — Impressão especial na mesma chave e dúvidas que não geravam aviso
+
+- **Especial com outro qualificador:** "Umbreon" Staff com "Umbreon" e "Umbreon (Full Art) (Staff)" na mesma chave não cai
+  mais no preço da comum: vai para "Sem Ref Compatível" como referência ambígua.
+- **"Pokemon Center NY"** é outra impressão: "Ho-oh" NY casa com "Ho-oh [Pokemon Center NY]", não com a comum.
+- **"Porygon" Staff** não vale por "Porygon 2 Staff", mesmo sem parênteses.
+- **Arte declarada só na oferta** ("Full Art | Staff" × "Pikachu (Staff)", ou "Full Art" × "Umbreon") gera alerta. Com
+  "Umbreon" e "Umbreon (Full Art)" na mesma chave, a oferta "Full Art" pega a "(Full Art)", nunca a comum.
+- **Grafias iguais:** "Full-Art" = "Full Art"; "Alt Art" = "Alternate Art" = "Alternate Full Art"; "State/Province/Territory" = "State".
+- **Especial sem parênteses** ("Umbreon Secret Rare Staff") com a comum na mesma chave é ambígua, não a comum.
+- **Campeonato conta:** State, City, Regional, National, International e World são diferentes, também junto da colocação.
+- **"1º | Pokémon League"** (com separador) é reconhecido como 1º lugar.
+- **Produto único sem nenhum preço** não some no piso quando a versão é duvidosa: vai para conferência com o motivo.
+- **Preço em cache do PokémonTCG** mantém o alerta de versão.
+- **CSV do checkpoint:** nome da carta e do set também nunca viram fórmula.
+
+## 2026-12-24 — "Glossy Finish" e apelido de loja na planilha
+
+- **Mew "Glossy"** volta a encontrar o preço de "Mew - 8 (Glossy Finish)": "Finish" faz parte da marca, não do nome.
+- **Apelido de vendedor que começa com "="** é gravado como texto nas duas planilhas, nunca como fórmula.
+
+## 2026-12-23 — Preço de outra carta em promos (Staff e colocação em torneio)
+
+- **Nome de outra carta:** quando há vários produtos possíveis, "Pikachu" Staff não pega mais o preço de "Flying Pikachu
+  (Staff)" (nem "Blastoise" o de "Dark Blastoise"). O nome precisa ser o da mesma carta; na dúvida, a oferta vai para
+  "Sem Ref Compatível" ou sai com alerta.
+- **Colocação em torneio:** 1º, 2º, 3º e 4º lugar, Champion, Finalist, Semi/Quarter-Finalist e Top 4/8/16/32 são produtos
+  diferentes. Colocação diferente, ou declarada só de um lado → `Alerta Versão` e REVISAR.
+- **Único produto possível com outro nome:** se "Pikachu" Staff só encontra "Flying Pikachu (Staff)", o preço continua na
+  linha, mas agora com `Alerta Versão` ("o nome da referência é diferente do da oferta") e REVISAR. Só vale quando os dois
+  lados têm a mesma impressão especial; carta comum não muda.
+- **Piso de US$ 10 não esconde mais a dúvida:** oferta barata cuja referência é de outra versão (ou ambígua) não some no
+  contador do piso; vai para "Sem Ref Compatível", com o motivo. Com a referência certa, o piso vale como antes.
+- **Número e letra do nome contam:** Porygon × Porygon 2 e Unown [A] × Unown [B] são cartas diferentes. Só o número de
+  coleção e a impressão especial são ignorados. Qualificador só da referência, como "(Full Art)", também gera alerta.
+- **Carta cujo nome parece versão:** a Poké Ball na versão Poké Ball não pega mais o preço da Poké Ball comum.
+- **Colocação em português e espaço duplo:** "1º Lugar", "Primeiro Lugar" e "Top  4" são reconhecidos.
+- **"Eevee Master Ball Pattern" sem parênteses** volta a ser escolhida para a oferta Master Ball.
+- **Planilha processada:** a coluna `Alerta Versão` aparece qualquer que seja a decisão.
+- **Oferta barata sem preço no acabamento dela:** se a referência é de outra versão ou de outra carta, a oferta vai para
+  "Sem Ref Compatível" com o motivo, em vez de só entrar no contador do piso.
+- **Palavra ao lado da versão conta:** "Pikachu (Full Art Staff)" e "(VMAX Staff)" não valem mais por "Pikachu" Staff.
+- **Nidoran♀ e Nidoran♂ são cartas diferentes**, em qualquer grafia (♀, F, Female). Outros símbolos do nome (☆, δ, ◇,
+  Unown ! e ?) também contam.
+- **"1º Pokémon League"** vale como 1º lugar, mesmo sem a palavra "lugar". "1st Edition" continua sendo só edição.
+- **Versão sem parênteses:** "Lusamine 4th Place Pokemon League" e "Lusamine Cosmos Holo" são escolhidas no lugar da comum.
+- **"Porygon 2" Staff** encontra o preço de "Porygon2 (Staff)".
+- **Resumo do terminal (TOP 5):** a linha com dúvida de versão mostra `CONFERIR` e o motivo.
+
 ## 2026-12-22 — Menor anúncio, coleção nova e filtro de mais procuradas
 
 - **Menor anúncio do TCGplayer** (já vinha no download, era ignorado): igual ou abaixo da compra, ou acima do dobro do
