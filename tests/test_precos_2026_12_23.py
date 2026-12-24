@@ -231,7 +231,8 @@ def test_processed_sheet_shows_the_version_alert_whatever_the_decision(alert):
     ("Master Ball", "Pikachu (VMAX Master Ball Pattern)"), ("State Championships", "Pikachu (City Championships)")])
 def test_qualifier_next_to_the_print_is_not_ignored(version, product):
     assert _pick([product, "Snorlax"], "Pikachu", version)[0] is None
-    assert "nome da referência" in cv.print_mismatch_alert("Pikachu", version, product)
+    alert = cv.print_mismatch_alert("Pikachu", version, product)
+    assert "nome da referência" in alert or "a referência é da versão especial city e" in alert
 
 
 @pytest.mark.parametrize("version,product", [
@@ -446,3 +447,116 @@ def test_seller_name_starting_with_equals_stays_text_in_both_workbooks(tmp_path)
 def test_todo_comeco_de_formula_ganha_apostrofo_no_csv(texto):
     from scripts.checkpoint_to_partial import _csv_text
     assert _csv_text(texto) == "'" + texto and _csv_text("Booster Box") == "Booster Box"
+
+
+# ───────── Revisão de 24/12: a impressão especial na mesma chave nunca cai no preço da comum ─────────
+@pytest.mark.parametrize("offer,version,special", [
+    ("Umbreon", "Staff", "Umbreon (Full Art) (Staff)"), ("Pikachu", "Staff", "Pikachu (Alternate Art Promo) (Staff)"),
+    ("Boss's Orders", "League", "Boss's Orders (Ghetsis) (League)"), ("Flareon", "Championship", "Flareon (City Championships)"),
+    ("Pikachu", "Exclusive", "Pikachu (Pokemon Center Exclusive)"), ("Pikachu", "Staff", "Pikachu Full Art Staff"),
+    ("Pikachu", "Full Art | Staff", "Pikachu (Staff)"), ("Pikachu", "Staff Prerelease", "Pikachu (Prerelease)")])
+@pytest.mark.parametrize("flip", [False, True])
+def test_special_print_with_another_qualifier_is_ambiguous_not_the_common_card(offer, version, special, flip):
+    name, why = _pick([special, offer] if flip else [offer, special], offer, version)
+    assert name is None and why.startswith("referência ambígua")
+
+
+def test_full_number_still_separates_two_prints_and_ignores_the_special_of_another_total():
+    cands = [{"pid": i, "name": n, "number": x} for i, (n, x) in enumerate(
+        [("Pikachu (Staff)", "5/25"), ("Pikachu (Staff)", "5/30"), ("Pikachu", "5/30")], 1)]
+    assert cv.resolve_candidates(cands[:2], "Pikachu", "5/25", version="Staff")[0]["pid"] == 1
+    assert cv.resolve_candidates([cands[0], cands[2]], "Pikachu", "5/30", version="Staff")[0]["pid"] == 3
+    assert "staff" in cv.print_mismatch_alert("Pikachu", "Staff", "Pikachu")
+
+
+# ───────── P1 antigos (iguais à main até 24/12) ─────────
+@pytest.mark.parametrize("version,price", [("Pokemon Center NY", 124.37), ("Pokémon Center New York", 124.37), ("", 59.01)])
+def test_pokemon_center_ny_is_another_print(version, price):
+    from test_b1i import _wiz
+    p, s = _wiz(), _s()
+    l = s._parse_listing(_raw("", collector_number="052"), {117903: {
+        "name": "Ho-oh", "version": version, "fixed_properties": {"pokemon_rarity": "Promo"}}})
+    l.set_code = "wiz"
+    assert s._ask(p, l) == price and cv.print_mismatch_alert(l.card_name, l.version, p.last_product_name) == ""
+    other = "Ho-oh" if version else "Ho-oh [Pokemon Center NY]"
+    assert "pokemon center ny" in cv.print_mismatch_alert("Ho-oh", version, other)
+    assert cv.print_mismatch_alert("Pokemon Center Lady", "", "Pokemon Center Lady") == ""
+
+
+@pytest.mark.parametrize("version,product", [
+    ("Staff", "Porygon 2 Staff"), ("Prerelease | Staff", "Porygon 2 Staff Prerelease")])
+def test_porygon_never_takes_porygon_2_without_parentheses(version, product):
+    assert "nome da referência" in cv.print_mismatch_alert("Porygon", version, product)
+    assert _pick([product, "Snorlax"], "Porygon", version)[0] is None
+    assert cv.print_mismatch_alert("Porygon 2", version, product) == ""
+
+
+@pytest.mark.parametrize("art", ["Full Art", "Alternate Art"])
+def test_art_declared_only_in_the_offer_is_flagged(art):
+    assert "nome da referência" in cv.print_mismatch_alert("Pikachu", f"{art} | Staff", "Pikachu (Staff)")
+    assert cv.print_mismatch_alert("Pikachu", f"{art} | Staff", f"Pikachu ({art}) (Staff)") == ""
+    assert cv.print_mismatch_alert(f"Pikachu ({art})", f"{art} | Staff", f"Pikachu ({art}) (Staff)") == ""
+
+
+@pytest.mark.parametrize("a", ["State", "City", "Regional", "National", "International", "World"])
+@pytest.mark.parametrize("shape", ["1st {} Championships", "{} Championships 1st Place"])
+def test_placement_does_not_erase_which_championship(a, shape):
+    version = shape.format(a)
+    assert cv.print_mismatch_alert("Pikachu", version, f"Pikachu ({version})") == ""
+    for b in ("State", "City", "Regional", "National", "International", "World"):
+        if a != b:
+            assert "versão especial" in cv.print_mismatch_alert("Pikachu", version, f"Pikachu ({shape.format(b)})")
+    assert a.lower() in cv.print_mismatch_alert("Pikachu", version, "Pikachu (1st Place Championships)")
+    assert cv.print_mismatch_alert("Viridian City Gym", "", "Viridian City Gym") == ""
+
+
+@pytest.mark.parametrize("ordinal,mark", [("1º", "1st place"), ("2nd", "2nd place"), ("Terceiro", "3rd place")])
+@pytest.mark.parametrize("sep", [" | ", "|", " / ", ", ", ": "])
+def test_ordinal_split_from_the_tournament_by_a_field_separator(ordinal, mark, sep):
+    version = f"{ordinal}{sep}Pokémon League"
+    assert cv.print_markers(version) == {mark, "league"}
+    assert mark in cv.print_mismatch_alert("Lusamine", version, "Lusamine (Pokemon League)")
+    assert cv.print_mismatch_alert("Lusamine", version, f"Lusamine ({mark.title()} Pokemon League)") == ""
+    assert not any("place" in m for m in cv.print_markers(f"1st Edition{sep}Pokemon League"))
+
+
+@pytest.mark.parametrize("name,version,product,why", [
+    ("Pikachu", "Staff", "Pikachu", "a oferta é da versão especial staff"), ("Pikachu", "", "Pikachu (Staff)", "a referência é da versão especial staff"),
+    ("Pikachu", "", "Snorlax", "outra carta")])
+def test_only_product_without_any_price_does_not_vanish_at_the_floor(name, version, product, why):
+    prov = _unpriced(product)
+    c = _card(name, "001", 7)
+    c.version = version
+    s, opps = _scan([c], {}, bulk=prov)
+    rows = s.__dict__.get("noref_rows") or []
+    assert opps == [] and len(rows) == 1 and why in rows[0]["motivo"]
+    assert not s.stats.get("listings_baratas_sem_mercado") and _funnel(s.stats) == s.stats["listings_fetched"]
+
+
+def _unpriced(product):
+    prov = _real_provider("asc", 1, "Set", "2025-01-17T00:00:00", [
+        {"pid": 1, "name": product, "number": "001/100", "rarity": "Holo Rare", "prices": []},
+        {"pid": 2, "name": "Eevee", "number": "002/100", "rarity": "Common", "prices": [["Normal", 1.0]]}])
+    prov.prefill_set = lambda *a, **k: True
+    return prov
+
+
+def test_only_product_without_price_is_reported_as_found_without_price():
+    p = _unpriced("Pikachu")
+    assert p.market_price_usd("Pikachu", "asc", "001", rarity="Holo Rare") is None
+    assert p.last_ref_status == cv.SEM_PRECO and p.last_product_name == "Pikachu"
+    assert p.market_price_usd("Eevee", "asc", "002", rarity="Common") == 1.0
+    assert p.market_price_usd("Mew", "asc", "003", rarity="Common") is None and p.last_ref_status == ""
+
+
+def test_price_cache_keeps_the_version_alert(tmp_path):
+    p = sc.PokemonTcgIoProvider.__new__(sc.PokemonTcgIoProvider)
+    p.cache = sc.Cache(db_path=tmp_path / "c.db")
+    calls = []
+    p._search = lambda *a: calls.append(a) or {
+        "name": "Pikachu (Staff)", "number": "5", "rarity": "Common", "set": {"id": "base1", "releaseDate": "1999/01/09"},
+        "tcgplayer": {"url": "u", "prices": {"normal": {"market": 90.0}}}}
+    for _ in range(2):
+        assert p.market_price_usd("Pikachu", "bs", "5", rarity="Common") == 90.0 and p.last_product_name == "Pikachu (Staff)"
+        assert "a referência é da versão especial staff" in cv.print_mismatch_alert("Pikachu", "", p.last_product_name)
+    assert len(calls) == 1

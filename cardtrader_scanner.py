@@ -1253,6 +1253,7 @@ class Cache:
         # tem essa key → variant_used vira None, scanner persiste vazio.
         tcg_url = None
         variant_used = None
+        product_name = ""
         raw_prices: dict = {}
         ref_data_at = None
         # v2.13 (valorização): extrai metadados do card pokemontcg.io já cacheado
@@ -1269,6 +1270,7 @@ class Cache:
                 raw = json.loads(raw_json)
                 tcg_url = (raw.get("tcgplayer") or {}).get("url")
                 variant_used = raw.get("_variant_used")
+                product_name = raw.get("name") or ""
                 ptcg_rarity = raw.get("rarity")
                 set_release_date = (raw.get("set") or {}).get("releaseDate")
                 tcg_prices = (raw.get("tcgplayer") or {}).get("prices") or {}
@@ -1282,7 +1284,7 @@ class Cache:
                 "tcg_url": tcg_url, "variant_used": variant_used,
                 "ptcg_rarity": ptcg_rarity, "set_release_date": set_release_date,
                 "normal_market": normal_market, "fetched_at": fetched_at,
-                "prices": raw_prices, "ref_data_at": ref_data_at}
+                "prices": raw_prices, "ref_data_at": ref_data_at, "product_name": product_name}
 
     def set_price(self, key: str, market: float, low: float, mid: float, raw: dict):
         self.db.execute(
@@ -2105,6 +2107,7 @@ class PokemonTcgIoProvider(PricingProvider):
             m, hd, offer = om.match, om.hd, om.offer
             if m.status == ct_variants.OK and m.key == self.last_variant_used:
                 self._set_ref(m, prices, offer, hd.era_missing, rarity, inferred=om.inferred)
+                self.last_product_name = cached.get("product_name") or ""      # sem ele o alerta de versão some no cache
                 return cached["market_usd"]
             # entrada de cache que não reproduz o casamento atual: ignora e refaz (nunca serve palpite)
 
@@ -2491,6 +2494,9 @@ class TcgCsvFallbackProvider(PricingProvider):
         ambiguous = {k: v for k, v in all_cands.items() if len(v) > 1}
         collisions = set(ambiguous)
         self.__dict__.setdefault("_ambiguous", {})[ct_set_code] = ambiguous
+        # produto único SEM nenhum preço: fora do índice, mas identificado (a dúvida de versão não some no piso)
+        self.__dict__.setdefault("_unpriced", {})[ct_set_code] = {
+            k: v for k, v in all_cands.items() if len(v) == 1 and not v[0]["variants"]}
         if ambiguous:
             log.warning(
                 f"  tcgcsv {ct_set_code}: {len(ambiguous)} chave(s) com >1 produto na referência "
@@ -2693,7 +2699,8 @@ class TcgCsvFallbackProvider(PricingProvider):
         key = tcgcsv_collector_key(collector_number)
         if not key:
             return None
-        amb = (self.__dict__.get("_ambiguous") or {}).get(set_code, {}).get(key)
+        amb = ((self.__dict__.get("_ambiguous") or {}).get(set_code, {}).get(key)
+               or (self.__dict__.get("_unpriced") or {}).get(set_code, {}).get(key))
         if amb:
             return self._price_ambiguous(amb, card_name, set_code, collector_number, foil, rarity, first_edition)
         variants = (index or {}).get(key)

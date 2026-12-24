@@ -4,6 +4,19 @@ Mudanças cumulativas do `cardtrader_scanner.py` + `cardtrader_postprocess.py`.
 Sob git desde 2026-05-13 (`matheus-tcg/card-trader-scanner`); CHANGELOG
 mantido como narrativa adicional além dos commits.
 
+## 2026-12-24 — Impressão especial na mesma chave e dúvidas que não geravam aviso
+
+- **Especial com outro qualificador:** "Umbreon" Staff com "Umbreon" e "Umbreon (Full Art) (Staff)" na mesma chave não cai
+  mais no preço da comum: vai para "Sem Ref Compatível" como referência ambígua.
+- **"Pokemon Center NY"** é outra impressão: "Ho-oh" NY casa com "Ho-oh [Pokemon Center NY]", não com a comum.
+- **"Porygon" Staff** não vale por "Porygon 2 Staff", mesmo sem parênteses.
+- **Arte declarada só na oferta** ("Full Art | Staff" × "Pikachu (Staff)") gera alerta.
+- **Campeonato conta:** State, City, Regional, National, International e World são diferentes, também junto da colocação.
+- **"1º | Pokémon League"** (com separador) é reconhecido como 1º lugar.
+- **Produto único sem nenhum preço** não some no piso quando a versão é duvidosa: vai para conferência com o motivo.
+- **Preço em cache do PokémonTCG** mantém o alerta de versão.
+- **CSV do checkpoint:** nome da carta e do set também nunca viram fórmula.
+
 ## 2026-12-24 — "Glossy Finish" e apelido de loja na planilha
 
 - **Mew "Glossy"** volta a encontrar o preço de "Mew - 8 (Glossy Finish)": "Finish" faz parte da marca, não do nome.

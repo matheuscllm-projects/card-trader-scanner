@@ -490,6 +490,7 @@ def resolve_candidates(cands: list, card_name, collector_number, version: str = 
     n = len(cands)
     if n <= 1:
         return (cands[0] if cands else None), ""
+    special = []
     # impressão especial DECLARADA na oferta ("Master Ball") e UM só produto com exatamente essa impressão e o mesmo nome
     if print_markers(version):
         marks = [(c, *_offer_ref_markers(card_name, version, c.get("name"))) for c in cands]
@@ -497,6 +498,9 @@ def resolve_candidates(cands: list, card_name, collector_number, version: str = 
         if len(same) == 1 and ("/" not in str(collector_number or "")
                                or _full_number(same[0].get("number")) == _full_number(collector_number)):
             return same[0], ""
+        off = _full_number(collector_number)      # denominador diferente nos dois lados = outra carta, não conta
+        special = [c for c, mine, ref in marks if mine & ref and _name_base(c.get("name")) == _name_base(card_name)
+                   and (not off[1] or _full_number(c.get("number"))[1] in (None, off[1]))]
     lists = []
     if "/" in str(collector_number or ""):
         off_num = _full_number(collector_number)
@@ -512,7 +516,8 @@ def resolve_candidates(cands: list, card_name, collector_number, version: str = 
         lists.append(b)
     if lists:
         pool = [c for c in cands if all(any(c is x for x in l) for l in lists)]   # todos os critérios aplicáveis concordam
-        if len(pool) == 1:
+        # a especial está na mesma chave com um qualificador que a oferta não declara: a comum tem outro preço
+        if len(pool) == 1 and (not special or any(pool[0] is c for c in special)):
             return pool[0], ""
     names = "; ".join(f"{c.get('name')} [{c.get('number')}]" for c in cands[:4])
     return None, f"referência ambígua: {n} produtos com a mesma chave ({names}{'…' if n > 4 else ''})"
@@ -589,7 +594,7 @@ def _place(english: str, digit: str, portuguese: str) -> str:
     """"1st Place", "First Place", "1º/1ª/1° Lugar" (o sinal já virou o/a), "Primeiro Lugar". Sem "place/lugar", o ordinal só
     vale junto do torneio ("1º Pokémon League", "Pokemon League (1st)"), nunca em "1st Edition"."""
     ordinal = rf"(?:{english}|{digit}\.?[oa]|{portuguese}[oa])"
-    return (rf"\b(?:{ordinal}[\s-]*(?:place|lugar)|{digit}[\s-]*lugar|{ordinal}[\s-]*{_TOURNAMENT_GAP}{_TOURNAMENT}"
+    return (rf"\b(?:{ordinal}[\s-]*(?:place|lugar)|{digit}[\s-]*lugar|{ordinal}[\s|/,:-]*{_TOURNAMENT_GAP}{_TOURNAMENT}"
             rf"|{_TOURNAMENT}(?: \d{{4}})?[\s()\[\],:|-]*{ordinal}(?= ?(?:$|[)\],;/|]|- |staff\b|holo|foil|promo)))(?![a-z0-9])")
 
 
@@ -608,6 +613,9 @@ _PRINT_MARKERS = (
     ("top 4", r"\btop[\s-]?(?:4|four)\b"), ("top 8", r"\btop[\s-]?(?:8|eight)\b"),
     ("top 16", r"\btop[\s-]?(?:16|sixteen)\b"), ("top 32", r"\btop[\s-]?(?:32|thirty[\s-]?two)\b"),
     ("championship", r"\b(?:pokemon )?championships?\b"),
+    *((k, rf"\b{k}s?(?= (?:\d{{4}} )?(?:pokemon )?championships?\b)") for k in ("state", "city", "world", "international")),
+    ("regional", r"\bregionals?\b"), ("national", r"\bnationals?\b"),
+    ("pokemon center ny", r"\bpokemon center (?:ny|nyc|new york)\b"),
     ("theme deck", r"\b(?:theme deck|deck exclusive)s?\b"), ("shadowless", r"\bshadowless\b"),
     ("error", r"\b(?:error|misprint)\b"), ("glossy", r"\bglossy\b(?: finish\b)?"), ("energy symbol", r"\benergy symbol\b"),
     ("exclusive", r"\bexclusive\b"), ("holo pattern", r"\b(?:sheen|mirror|confetti|galaxy|swirl) (?:holo|foil)"),
@@ -651,6 +659,18 @@ def _offer_ref_markers(offer_name, offer_version, product_name) -> tuple:
     return print_markers(o, offer_version), print_markers(p)
 
 
+# Tipo de arte: distingue a impressão especial mesmo quando só a oferta o declara ("Full Art | Staff" × "Pikachu (Staff)")
+_ART = re.compile(r"\b(?:full|alternate|alt) art\b")
+
+
+def _name_base(name) -> str:
+    """Nome da carta antes de número, qualificador ou impressão: "Umbreon (Full Art) (Staff)" -> "umbreon"."""
+    text = _ART.sub("(", _plain(name))
+    head = _PART.split(text)[0]
+    cut = min([m.start() for _, rx in _PRINT_MARKERS for m in rx.finditer(head) if m.start()] + [len(head)])
+    return "".join(_WORDS.findall(re.sub(r"(?<!\S)(?:\d+/\d+|0\d+)(?!\S)", " ", head[:cut]).replace("'", "")))
+
+
 _CARD_NUMBER = r"(?:\d+|[a-z]{1,6}-?\d+)[a-z]?(?:/[a-z]*\d+)?"      # "8", "5/25", "SWSH020", "TG05/TG30": só entre parênteses ou após " - "
 
 _PART = re.compile(r"[(\[)\]]| - ")
@@ -661,7 +681,10 @@ _PRINT_FILLER = frozenset({"pokemon", "promo", "promos", "holo", "holofoil", "fo
 def _same_card_name(offer_name, offer_version, product_name) -> bool:
     """Mesmo nome de carta INTEIRO, fora número de coleção e impressão especial: "Pikachu" = "Pikachu - 5/25 (Staff)", mas não é
     "Flying Pikachu (Staff)" nem "Pikachu VMAX (Staff)". Dono, forma, tipo, número do nome ("Porygon 2") e letra ("Unown [A]")
-    contam; qualificador só do produto, mesmo ao lado da impressão ("Full Art Staff"), passa se a versão da oferta o declara."""
+    contam; qualificador só do produto, mesmo ao lado da impressão ("Full Art Staff"), passa se a versão da oferta o declara.
+    Arte declarada na oferta ("Full Art") tem de estar no produto."""
+    if any(m.group() not in _plain(product_name) for m in _ART.finditer(_plain(offer_version))):
+        return False
     declared = set(_WORDS.findall(_plain(offer_version)))
     o, p, base = _split_shared_name(offer_name, product_name)
     o, p = (_LONE_SIGN.sub(lambda m: " exclamation " if m.group() == "!" else " question ", t) for t in (o, p))
@@ -683,7 +706,7 @@ def _same_card_name(offer_name, offer_version, product_name) -> bool:
             elif i and (re.fullmatch(_CARD_NUMBER, part.strip()) or set(_WORDS.findall(part)) <= known):
                 continue
             elif end >= 0:                              # "Lusamine 4th Place Pokemon League": o nome acaba onde a marca começa
-                if known and head and part.startswith(head + " "):
+                if known and head and part.startswith(head + " ") and not re.match(r" [1-9]\d*(?!\S)", part[len(head):]):   # "Porygon" × "Porygon 2 Staff"
                     end = min(end, len(head))           # "Pikachu Full Art Staff" com "Full Art" declarado na oferta
                 if base or part[:end].strip():
                     bare = bare[:end] + " " + qualifiers(bare[end:], known)
